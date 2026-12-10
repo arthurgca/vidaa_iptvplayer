@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { api } from '../src/api/client';
 import { Home } from '../src/screens/Home';
 import { Settings } from '../src/screens/Settings';
-import { App } from '../src/App';
+import { App, preloadScreens } from '../src/App';
+
+// Settings and the Guide are lazy route chunks; load them up front so navigation renders synchronously.
+beforeAll(() => preloadScreens());
 import { MediaRows, type MediaRow } from '../src/components/MediaRows';
 import { useFocusManager } from '../src/navigation/FocusContext';
 import type { FocusManager } from '../src/navigation/FocusManager';
@@ -27,14 +30,14 @@ const select = async (name: string) => { act(() => { expect(focus.focus(`setting
 beforeEach(() => {
   root = document.createElement('div'); document.body.append(root);
   handler = null; leave.mockClear(); stop = listenToRemote(action => handler?.(action));
-  config = { xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'user', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, demoMode: false, language: 'en', passwordConfigured: true, languageConfigured: true, configured: true, homePreferences: null, homeProviderKey: 'fixture' };
+  config = { xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'user', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, language: 'en', passwordConfigured: true, languageConfigured: true, configured: true, homePreferences: null, homeProviderKey: 'fixture' };
   vi.spyOn(api, 'config').mockImplementation(async () => structuredClone(config));
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: false, language: 'en', languageConfigured: true, autoplayLive: false });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
   vi.spyOn(api, 'saveConfig').mockImplementation(async value => { config = { ...config, ...value }; return structuredClone(config); });
   vi.spyOn(api, 'vodCategories').mockResolvedValue([{ id: '1', name: 'Same category' }, { id: '2', name: 'Same category' }, ...Array.from({ length: 100 }, (_, i) => ({ id: `cat${i}`, name: `Long category ${i} `.repeat(4) }))]);
   vi.spyOn(api, 'seriesCategories').mockResolvedValue([{ id: '1', name: 'Series category' }]);
-  vi.spyOn(api, 'vod').mockResolvedValue({ items: [{ id: 'm', name: 'Original movie', categoryId: '1' }], total: 1, offset: 0, limit: 12 });
-  vi.spyOn(api, 'series').mockResolvedValue({ items: [{ id: 's', name: 'Original show', categoryId: '1' }], total: 1, offset: 0, limit: 12 });
+  vi.spyOn(api, 'movieWindow').mockResolvedValue({ items: [{ id: 'm', name: 'Original movie', categoryId: '1' }], total: 1, offset: 0, limit: 120 });
+  vi.spyOn(api, 'seriesWindow').mockResolvedValue({ items: [{ id: 's', name: 'Original show', categoryId: '1' }], total: 1, offset: 0, limit: 120 });
   vi.spyOn(api, 'history').mockResolvedValue([{ type: 'movie', id: 'h', item: { id: 'h', name: 'Resume', categoryId: '1' }, position: 60, duration: 900, watchedAt: 1 }]);
   vi.spyOn(api, 'favorites').mockResolvedValue([{ type: 'movie', id: 'f', item: { id: 'f', name: 'Favorite', categoryId: '1' }, addedAt: 1 }]);
   vi.spyOn(api, 'homeCatalog').mockImplementation(async kind => ({ rows: (kind === 'movies' ? config.homePreferences?.movieCategoryIds : config.homePreferences?.seriesCategoryIds)?.map(id => ({ id, title: `Category ${kind} ${id}`, items: [{ id: `${kind}${id}`, name: `Item ${kind} ${id}`, categoryId: id }] })) || [], failed: false }));
@@ -44,7 +47,7 @@ afterEach(() => { act(() => render(null, root)); root.remove(); stop(); vi.resto
 it('preserves the default Home rows and their original limits and order', async () => {
   await mount(home());
   expect([...root.querySelectorAll('.media-row h2')].map(row => row.textContent)).toEqual(['Continue Watching', 'Favorites', 'Movies · Browse all in Movies', 'Series · Browse all in Series']);
-  expect(api.vod).toHaveBeenCalledWith(undefined, 0, '', 12); expect(api.series).toHaveBeenCalledWith(undefined, 0, '', 12); expect(api.homeCatalog).not.toHaveBeenCalled();
+  expect(api.movieWindow).toHaveBeenCalledWith('', 0, '', '', 'added-desc'); expect(api.seriesWindow).toHaveBeenCalledWith('', 0, '', '', 'added-desc'); expect(api.homeCatalog).not.toHaveBeenCalled();
 });
 
 it('selects duplicate names by ID with OK, retains DOM focus, preserves drafts across tabs, and warns before discard', async () => {
@@ -90,7 +93,7 @@ it('renders selected movies and series in separate saved order, hides optional r
   config.homePreferences = { ...defaultHomePreferences(), movieCategoryIds: ['2', '1'], seriesCategoryIds: ['1'], sectionVisibility: { continueWatching: false, favorites: false } };
   await mount(home());
   expect([...root.querySelectorAll('.media-row h2')].map(row => row.textContent)).toEqual(['Category movies 2', 'Category movies 1', 'Category series 1']);
-  expect(api.vod).not.toHaveBeenCalled(); expect(api.series).not.toHaveBeenCalled(); expect(api.homeCatalog).toHaveBeenCalledTimes(2);
+  expect(api.movieWindow).not.toHaveBeenCalled(); expect(api.seriesWindow).not.toHaveBeenCalled(); expect(api.homeCatalog).toHaveBeenCalledTimes(2);
   act(() => render(null, root)); config.homePreferences.movieCategoryIds = []; config.homePreferences.seriesCategoryIds = [];
   await mount(home()); expect(root.querySelectorAll('.media-row')).toHaveLength(0); expect(root.querySelectorAll('.home-card')).toHaveLength(6);
   expect(api.homeCatalog).toHaveBeenCalledTimes(2); // intentionally empty never requests catalog previews
@@ -127,8 +130,8 @@ it('applies saved settings through the real router without reloading Home or los
 });
 
 it('uses the existing startup snapshot without an extra configuration request', async () => {
-  vi.mocked(api.status).mockResolvedValue({ version: '1.2.2', configured: true, demoMode: false, language: 'en', languageConfigured: true, autoplayLive: false, home: { homeProviderKey: 'fixture', homePreferences: null } });
-  await mount(<App />); expect(api.config).not.toHaveBeenCalled(); expect(api.vod).toHaveBeenCalledTimes(1); expect(api.series).toHaveBeenCalledTimes(1);
+  vi.mocked(api.status).mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false, home: { homeProviderKey: 'fixture', homePreferences: null } });
+  await mount(<App />); expect(api.config).not.toHaveBeenCalled(); expect(api.movieWindow).toHaveBeenCalledTimes(1); expect(api.seriesWindow).toHaveBeenCalledTimes(1);
 });
 
 it('retains draft changes when categories arrive late and keeps the moved action across category pages', async () => {

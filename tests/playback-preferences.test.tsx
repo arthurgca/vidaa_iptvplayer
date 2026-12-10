@@ -17,7 +17,7 @@ vi.mock('../src/player/Player', () => ({
 let container: HTMLDivElement;
 const channels = Array.from({ length: 205 }, (_, index) => ({ id: String(index), name: `Channel ${index}`, categoryId: 'news' }));
 const selection = { channel: channels[94]!, offset: 80, channels: channels.slice(80, 100) };
-const status = { version: '1.2.2', configured: true, demoMode: true, language: 'en' as const, languageConfigured: true, autoplayLive: false };
+const status = { version: '1.2.2', configured: true, language: 'en' as const, languageConfigured: true, autoplayLive: false };
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 const focusSettled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 70)));
 const back = async () => { act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }); await settle(); };
@@ -29,7 +29,6 @@ beforeEach(() => {
   vi.spyOn(api, 'status').mockResolvedValue(status);
   vi.spyOn(api, 'liveSelection').mockResolvedValue(selection);
   vi.spyOn(api, 'liveCategories').mockResolvedValue([]);
-  vi.spyOn(api, 'channels').mockImplementation(async (_category, offset = 0) => ({ items: channels.slice(offset, offset + 20), total: channels.length, offset, limit: 20 }));
   vi.spyOn(api, 'liveCatalog').mockResolvedValue(channels);
   vi.spyOn(api, 'epg').mockResolvedValue({ progress: 0 });
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
@@ -89,7 +88,7 @@ describe('playback preference navigation', () => {
     act(() => (container.querySelectorAll('.home-card')[4] as HTMLButtonElement).click()); await settle();
     await act(async () => { resolve(selection); await Promise.resolve(); });
     expect(container.querySelector('.channel-list')).toBeNull();
-    expect(api.channels).not.toHaveBeenCalled();
+    expect(api.liveCatalog).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Recently Watched');
   });
   it('restores the category, search, original highlighted ID and scroll independently of player surfing', async () => {

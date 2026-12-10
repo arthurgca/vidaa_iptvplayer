@@ -14,7 +14,7 @@ const pickLanguage = (...values: unknown[]): Language => values.find(isLanguage)
 const defaults: AppConfig = {
   xtreamBaseUrl: '', xtreamUsername: '', xtreamPassword: '', xmltvUrl: '',
   epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: true,
-  rememberLastChannel: true, demoMode: bool(process.env.DEMO_MODE, false),
+  rememberLastChannel: true,
   language: pickLanguage(process.env.LANGUAGE)
 };
 
@@ -22,12 +22,12 @@ let saved: Partial<AppConfig> & { homePreferencesByProvider?: Record<string, Hom
 const environmentKeys: Partial<Record<keyof AppConfig, string>> = {
   xtreamBaseUrl: 'XTREAM_BASE_URL', xtreamUsername: 'XTREAM_USERNAME', xtreamPassword: 'XTREAM_PASSWORD',
   xmltvUrl: 'XMLTV_URL', epgRefreshHours: 'EPG_REFRESH_HOURS', preferredLiveFormat: 'PREFERRED_LIVE_FORMAT',
-  autoplayLive: 'AUTOPLAY_LIVE', rememberLastChannel: 'REMEMBER_LAST_CHANNEL', demoMode: 'DEMO_MODE', language: 'LANGUAGE'
+  autoplayLive: 'AUTOPLAY_LIVE', rememberLastChannel: 'REMEMBER_LAST_CHANNEL', language: 'LANGUAGE'
 };
 export function managedSettings(): (keyof AppConfig)[] {
   return (Object.keys(environmentKeys) as (keyof AppConfig)[]).filter(key => {
     const value = process.env[environmentKeys[key]!];
-    return key === 'language' ? isLanguage(value) : ['autoplayLive', 'rememberLastChannel', 'demoMode'].includes(key) ? value != null : Boolean(value);
+    return key === 'language' ? isLanguage(value) : ['autoplayLive', 'rememberLastChannel'].includes(key) ? value != null : Boolean(value);
   });
 }
 let writes = Promise.resolve();
@@ -48,7 +48,8 @@ export async function initConfig(): Promise<void> {
 }
 
 export function getConfig(): AppConfig {
-  const { homePreferencesByProvider: _home, ...preferences } = saved;
+  // A file written by an older release may still carry retired keys such as demoMode: drop them.
+  const { homePreferencesByProvider: _home, demoMode: _demo, ...preferences } = saved as typeof saved & { demoMode?: unknown };
   const config = { ...defaults, ...preferences };
   return {
     ...config,
@@ -60,13 +61,12 @@ export function getConfig(): AppConfig {
     preferredLiveFormat: (process.env.PREFERRED_LIVE_FORMAT as AppConfig['preferredLiveFormat']) || config.preferredLiveFormat,
     autoplayLive: bool(process.env.AUTOPLAY_LIVE, config.autoplayLive),
     rememberLastChannel: bool(process.env.REMEMBER_LAST_CHANNEL, config.rememberLastChannel),
-    demoMode: bool(process.env.DEMO_MODE, config.demoMode),
     language: pickLanguage(process.env.LANGUAGE, config.language)
   };
 }
 
 export async function saveConfig(update: Partial<AppConfig>): Promise<AppConfig> {
-  const permitted: (keyof AppConfig)[] = ['xtreamBaseUrl','xtreamUsername','xtreamPassword','xmltvUrl','epgRefreshHours','preferredLiveFormat','autoplayLive','rememberLastChannel','demoMode','language'];
+  const permitted: (keyof AppConfig)[] = ['xtreamBaseUrl','xtreamUsername','xtreamPassword','xmltvUrl','epgRefreshHours','preferredLiveFormat','autoplayLive','rememberLastChannel','language'];
   await persist(previous => {
     if ('homePreferences' in update && update.homeProviderKey !== homeProviderKey(getConfig())) throw new Error('Provider changed. Reopen Settings before saving Home.');
     const next = { ...previous };
@@ -93,8 +93,8 @@ export async function saveConfig(update: Partial<AppConfig>): Promise<AppConfig>
 export async function clearIptvConfig(): Promise<AppConfig> {
   await persist(previous => {
     const cleared = { ...previous };
-    const iptvKeys: (keyof AppConfig)[] = ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'demoMode'];
-    for (const key of iptvKeys) delete cleared[key];
+    const iptvKeys = ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'demoMode'];
+    for (const key of iptvKeys) delete (cleared as Record<string, unknown>)[key];
     return cleared;
   });
   return getConfig();
@@ -115,7 +115,7 @@ export function publicConfig(config = getConfig()) {
       publicBaseUrl = url.toString();
     } catch { publicBaseUrl = ''; }
   }
-  return { ...config, homeProviderKey: scope, homePreferences: saved.homePreferencesByProvider?.[scope] ?? null, xtreamBaseUrl: publicBaseUrl, xmltvUrl: managed.includes('xmltvUrl') ? '' : config.xmltvUrl, xtreamPassword: '', managedSettings: managed, passwordConfigured: Boolean(config.xtreamPassword), languageConfigured: languageConfigured(), configured: config.demoMode || Boolean(config.xtreamBaseUrl && config.xtreamUsername && config.xtreamPassword) };
+  return { ...config, homeProviderKey: scope, homePreferences: saved.homePreferencesByProvider?.[scope] ?? null, xtreamBaseUrl: publicBaseUrl, xmltvUrl: managed.includes('xmltvUrl') ? '' : config.xmltvUrl, xtreamPassword: '', managedSettings: managed, passwordConfigured: Boolean(config.xtreamPassword), languageConfigured: languageConfigured(), configured: Boolean(config.xtreamBaseUrl && config.xtreamUsername && config.xtreamPassword) };
 }
 
 export { dataDir };

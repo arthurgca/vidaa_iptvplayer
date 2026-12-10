@@ -7,11 +7,11 @@ export interface HomePreferences {
   seriesCategoryIds: string[] | null;
   sectionVisibility: { continueWatching: boolean; favorites: boolean };
 }
-/** Password rotation retains preferences; different accounts/providers/demo never share category IDs. */
+/** Password rotation retains preferences; different accounts and providers never share category IDs. */
 export function homeProviderKey(config: AppConfig) {
   let base = config.xtreamBaseUrl.trim().replace(/\/+$/, '');
   try { const url = new URL(base); url.hash = ''; url.pathname = url.pathname.replace(/\/+$/, ''); base = url.toString(); } catch { /* unconfigured */ }
-  return createHash('sha256').update(JSON.stringify(config.demoMode ? ['demo'] : [base, config.xtreamUsername])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([base, config.xtreamUsername])).digest('hex');
 }
 export function validateHomePreferences(value: unknown): HomePreferences | null {
   if (value === null) return null;

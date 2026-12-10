@@ -2,6 +2,9 @@
 <link rel="stylesheet" href="/src/styles.css"><div id="app" class="app-shell with-hint"></div>
 <script type="module">
 import { h, render } from 'preact';
+import { loadLanguage } from '/src/i18n/index.ts';
+// Dictionaries are lazy chunks in production; load the fixture language before the first render.
+await loadLanguage('en');
 import { api } from '/src/api/client.ts';
 import { SeriesDetails } from '/src/screens/SeriesDetails.tsx';
 import { useFocusManager } from '/src/navigation/FocusContext.tsx';
@@ -36,7 +39,9 @@ function visibleFocus() {
 }
 async function run() {
   render(h(Harness),root); await wait(150);
-  check(root.querySelectorAll('.episode-row').length===31,'Incorrect logical count');
+  // 31 logical episodes (stream variants grouped); only a window of rows around the focus is mounted.
+  check(/\b31\b/.test(root.querySelector('.episode-list h2 small').textContent),'Incorrect logical count');
+  check(root.querySelectorAll('.episode-row').length===15,'Episode rows not windowed');
   const first=root.querySelector('.episode-row'), key=first.dataset.focusKey;
   focus.focus(key); await press('Enter');
   check(focus.focused==='series-stream:418954','Previous variant not focused'); visibleFocus();

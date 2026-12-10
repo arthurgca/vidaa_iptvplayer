@@ -33,7 +33,7 @@ beforeAll(async () => {
   const reservation = createServer(); const port = await listen(reservation); await close(reservation);
   base = `http://127.0.0.1:${port}`;
   const env = { ...process.env };
-  for (const key of ['XTREAM_BASE_URL', 'XTREAM_PASSWORD', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'DEMO_MODE', 'LANGUAGE']) delete env[key];
+  for (const key of ['XTREAM_BASE_URL', 'XTREAM_PASSWORD', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'LANGUAGE']) delete env[key];
   Object.assign(env, { DATA_DIR: directory, PORT: String(port), NODE_ENV: 'test', XTREAM_USERNAME: 'managed-user', XMLTV_URL: `${providerUrl}/guide.xml?token=hidden` });
   child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env, windowsHide: true, stdio: 'ignore' });
   for (let i = 0; i < 80; i++) {
@@ -61,7 +61,8 @@ it('tests the edited effective account with environment precedence, reliable fai
   expect((await request('config/test', 'POST', { xtreamPassword: 'rejected' })).value).toEqual({ error: 'auth' });
   expect((await request('config/test', 'POST', { xtreamBaseUrl: `${providerUrl}/unexpected` })).value).toEqual({ error: 'response' });
   expect((await request('config/test', 'POST', { xtreamBaseUrl: '' })).value).toEqual({ error: 'missing' });
-  expect((await request('config/test', 'POST', { demoMode: true })).value).toEqual({ ok: true, message: 'demo' });
+  // The retired demo switch is not a configuration field any more: it cannot bypass the provider test.
+  expect((await request('config/test', 'POST', { demoMode: true, xtreamBaseUrl: '' })).value).toEqual({ error: 'missing' });
   expect((await request('config')).value).toEqual(original);
 });
 

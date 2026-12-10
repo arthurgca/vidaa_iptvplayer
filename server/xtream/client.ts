@@ -25,10 +25,20 @@ export function normalizeBaseUrl(raw: string): URL {
   return url;
 }
 
+/** Live format: an explicit ts/m3u8 request (the player's decision, including its auto fallback) wins, then the configured format. */
+export function liveExtension(requested: string | undefined, channelExtension: string | undefined) {
+  if (requested === 'ts' || requested === 'm3u8') return requested;
+  const preferred = getConfig().preferredLiveFormat;
+  if (preferred === 'hls') return 'm3u8';
+  if (preferred === 'ts') return 'ts';
+  return channelExtension === 'm3u8' ? 'm3u8' : 'ts';
+}
+
 export function streamUrl(kind: 'live' | 'movie' | 'series', id: string, extension?: string): string {
   const config = getConfig();
   const base = normalizeBaseUrl(config.xtreamBaseUrl);
-  const format = kind === 'live' && config.preferredLiveFormat !== 'auto' ? (config.preferredLiveFormat === 'hls' ? 'm3u8' : 'ts') : (extension || (kind === 'live' ? 'ts' : 'mp4'));
+  const safe = extension && /^[a-z0-9]{1,5}$/i.test(extension) ? extension.toLowerCase() : undefined;
+  const format = kind === 'live' ? liveExtension(safe, undefined) : safe || 'mp4';
   base.pathname = `${base.pathname.replace(/\/$/, '')}/${kind}/${encodeURIComponent(config.xtreamUsername)}/${encodeURIComponent(config.xtreamPassword)}/${encodeURIComponent(id)}.${format}`;
   return base.toString();
 }
@@ -77,7 +87,24 @@ export async function xtream(action?: string, params: Record<string, string> = {
   finally { if (pending.get(key) === task) pending.delete(key); }
 }
 
-export function clearXtreamCache() { cacheGeneration += 1; cache.clear(); pending.clear(); }
+const clearListeners = new Set<() => void>();
+/** Caches built on provider data elsewhere (the catalog indexes) are dropped together with this one. */
+export function onXtreamCacheClear(listener: () => void) { clearListeners.add(listener); }
+export function clearXtreamCache() { cacheGeneration += 1; cache.clear(); pending.clear(); for (const listener of clearListeners) listener(); }
+
+/** The provider response for one action, unread: catalogs stream it instead of buffering it whole. */
+export async function xtreamResponse(action: string, signal: AbortSignal): Promise<Response> {
+  if (!allowedActions.has(action)) throw new Error('Unsupported provider action.');
+  const config = getConfig();
+  const url = normalizeBaseUrl(config.xtreamBaseUrl);
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/player_api.php`;
+  url.searchParams.set('username', config.xtreamUsername);
+  url.searchParams.set('password', config.xtreamPassword);
+  url.searchParams.set('action', action);
+  const response = await fetch(url, { signal, headers: { accept: 'application/json', 'user-agent': 'VIDAA-IPTV/1.0' } });
+  if (!response.ok || !response.body) throw new Error(`Provider returned HTTP ${response.status}.`);
+  return response;
+}
 
 export function validateAccount(body: unknown): boolean {
   const root = body as Record<string, unknown> | null;

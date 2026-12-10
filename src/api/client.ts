@@ -1,11 +1,11 @@
 import type { Language } from '../i18n';
 import { clearEpgCache } from './epg';
 import type { HomeCatalog, HomeConfiguration } from '../homePreferences';
-import type { AppConfig, Category, Channel, EpgNow, Favorite, HistoryItem, MediaKind, MovieSort, Page, SeriesItem, VodItem, GuidePage, SeriesInfo } from '../types';
+import type { AppConfig, Category, Channel, EpgNow, Favorite, HistoryItem, MediaKind, MovieSort, Page, VodItem, GuidePage, SeriesInfo } from '../types';
 
-export interface AppStatus { version: string; configured: boolean; demoMode: boolean; language: Language; languageConfigured: boolean; autoplayLive: boolean; home?: HomeConfiguration }
+export type LiveFormat = AppConfig['preferredLiveFormat'];
+export interface AppStatus { version: string; configured: boolean; language: Language; languageConfigured: boolean; autoplayLive: boolean; preferredLiveFormat?: LiveFormat; home?: HomeConfiguration }
 export interface LiveSelection { channel?: Channel; offset: number; channels: Channel[] }
-export const LIVE_PAGE_SIZE = 20;
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, headers: { 'content-type': 'application/json', ...options?.headers } });
@@ -23,8 +23,14 @@ const query = (values: Record<string, string | number | undefined>) => {
 // Six small windows, never the entire catalog on the television. Share in-flight reads.
 const movieWindows = new Map<string, { expires: number; value: Promise<Page<VodItem>> }>();
 let liveCatalog: { expires: number; value: Promise<Channel[]> } | undefined;
-let liveCategories: { expires: number; value: Promise<Category[]> } | undefined;
-export function clearMovieWindows() { movieWindows.clear(); seriesWindows.clear(); seriesDetails.clear(); seriesDetailsPending.clear(); homePreviews.clear(); liveCatalog = undefined; liveCategories = undefined; }
+type Cached<T> = { expires: number; value: Promise<T> } | undefined;
+const categoryLists: Record<'live' | 'vod' | 'series', Cached<Category[]>> = { live: undefined, vod: undefined, series: undefined };
+export function clearMovieWindows() { movieWindows.clear(); seriesWindows.clear(); seriesDetails.clear(); seriesDetailsPending.clear(); homePreviews.clear(); liveCatalog = undefined; categoryLists.live = categoryLists.vod = categoryLists.series = undefined; }
+
+/** The server's live delivery preference, so the player knows whether a live session is HLS (hls.js) or MPEG-TS. */
+let preferredLiveFormat: LiveFormat = 'auto';
+export const liveFormat = () => preferredLiveFormat;
+const rememberLiveFormat = (value: LiveFormat | undefined) => { if (value === 'auto' || value === 'hls' || value === 'ts') preferredLiveFormat = value; };
 const homePreviews = new Map<string, { expires: number; value: Promise<HomeCatalog> }>();
 function homeCatalog(kind: 'movies' | 'series', provider: string, selection: string[]) {
   const key = JSON.stringify([provider, kind, selection]);
@@ -45,11 +51,13 @@ function fullLiveCatalog() {
   void entry.value.catch(() => { if (liveCatalog === entry) liveCatalog = undefined; });
   return entry.value;
 }
-function getLiveCategories() {
-  if (liveCategories && liveCategories.expires > Date.now()) return liveCategories.value;
-  const entry = { expires: Date.now() + 5 * 60_000, value: request<Category[]>('/api/xtream/categories/live') };
-  liveCategories = entry;
-  void entry.value.catch(() => { if (liveCategories === entry) liveCategories = undefined; });
+/** Five-minute shared category lists; Settings and the catalog screens reuse one request per kind. */
+function categoryList(kind: 'live' | 'vod' | 'series') {
+  const hit = categoryLists[kind];
+  if (hit && hit.expires > Date.now()) return hit.value;
+  const entry = { expires: Date.now() + 5 * 60_000, value: request<Category[]>(kind === 'live' ? '/api/xtream/categories/live' : `/api/xtream/${kind}/categories`) };
+  categoryLists[kind] = entry;
+  void entry.value.catch(() => { if (categoryLists[kind] === entry) categoryLists[kind] = undefined; });
   return entry.value;
 }
 async function catalogMutation<T>(operation: Promise<T>) { const result = await operation; clearMovieWindows(); clearEpgCache(); return result; }
@@ -76,11 +84,12 @@ function catalogWindow(kind: 'vod' | 'series', categoryId = '', offset = 0, sear
 }
 
 export const api = {
-  status: () => request<AppStatus>('/api/status'),
+  status: async () => { const status = await request<AppStatus>('/api/status'); rememberLiveFormat(status.preferredLiveFormat); return status; },
   config: () => request<AppConfig>('/api/config'),
   saveConfig: async (value: Partial<AppConfig>) => {
     const result = await request<AppConfig>('/api/config', { method: 'PUT', body: JSON.stringify(value) });
-    if (['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'demoMode'].some(key => key in value)) { clearMovieWindows(); clearEpgCache(); }
+    rememberLiveFormat(result?.preferredLiveFormat);
+    if (['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword'].some(key => key in value)) { clearMovieWindows(); clearEpgCache(); }
     if ('homePreferences' in value) homePreviews.clear();
     return result;
   },
@@ -89,17 +98,14 @@ export const api = {
   refresh: () => catalogMutation(request<{ ok: boolean }>('/api/refresh', { method: 'POST' })),
   clearData: () => catalogMutation(request<AppConfig>('/api/data', { method: 'DELETE' })),
   clearAllData: () => catalogMutation(request<AppConfig>('/api/data/all', { method: 'DELETE' })),
-  liveCategories: getLiveCategories,
+  liveCategories: () => categoryList('live'),
   liveCatalog: fullLiveCatalog,
   liveSelection: () => request<LiveSelection>('/api/live/selection'),
-  channels: (categoryId?: string, offset = 0, search = '') => request<Page<Channel>>(`/api/xtream/streams/live?${query({ category_id: categoryId, offset, limit: LIVE_PAGE_SIZE, search })}`),
-  vodCategories: () => request<Category[]>('/api/xtream/vod/categories'),
+  vodCategories: () => categoryList('vod'),
   movieWindow: (category = '', offset = 0, search = '', anchor = '', sort: MovieSort = 'added-desc') => catalogWindow('vod', category, offset, search, anchor, sort),
   seriesWindow: (category = '', offset = 0, search = '', anchor = '', sort: MovieSort = 'added-desc') => catalogWindow('series', category, offset, search, anchor, sort),
-  vod: (categoryId?: string, offset = 0, search = '', limit = 60) => request<Page<VodItem>>(`/api/xtream/vod?${query({ category_id: categoryId, offset, limit, search })}`),
   vodInfo: (id: string) => request<VodItem>(`/api/xtream/vod/${encodeURIComponent(id)}`),
-  seriesCategories: () => request<Category[]>('/api/xtream/series/categories'),
-  series: (categoryId?: string, offset = 0, search = '', limit = 60) => request<Page<SeriesItem>>(`/api/xtream/series?${query({ category_id: categoryId, offset, limit, search })}`),
+  seriesCategories: () => categoryList('series'),
   seriesInfo: (id: string) => {
     const pending = seriesDetailsPending.get(id); if (pending) return pending;
     const hit = seriesDetails.get(id);

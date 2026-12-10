@@ -21,7 +21,7 @@ There are no application accounts, cloud services, transcoders, Redis, or extern
 
 ## Screenshots
 
-These six screenshots show the actual app running in a desktop browser at 1920 × 1080 with the built-in Demo Mode catalog. Channel logos, posters, titles, and schedules are demo data; your provider supplies the content when configured.
+These six screenshots show the actual app running in a desktop browser at 1920 × 1080 with a sample catalog. Channel logos, posters, titles, and schedules are sample data; your provider supplies the content when configured.
 
 ### Home
 
@@ -65,7 +65,7 @@ Configure language, provider connection, playback, EPG and data, and Home layout
 git clone https://github.com/arthurgca/vidaa_iptvplayer.git
 cd vidaa_iptvplayer
 cp .env.example .env
-# Edit .env; DEMO_MODE=true works without IPTV credentials.
+# Edit .env with your Xtream provider, or leave it blank and use Settings.
 docker compose up -d
 ```
 
@@ -82,7 +82,6 @@ Configuration, EPG cache, favorites, and history persist in the `vidaa-iptv-data
 
 | Variable | Default | Description |
 |---|---:|---|
-| `DEMO_MODE` | `false` | Built-in mock catalog and public sample media |
 | `XTREAM_BASE_URL` | — | Provider origin, e.g. `http://provider.example:8080` |
 | `XTREAM_USERNAME` | — | Xtream username |
 | `XTREAM_PASSWORD` | — | Xtream password |
@@ -120,13 +119,13 @@ Set `XMLTV_URL` to the normal Xtream endpoint:
 http://provider.example:8080/xmltv.php?username=USER&password=PASSWORD
 ```
 
-or another XMLTV URL. The backend downloads, parses, trims to the useful time window, and saves EPG under `/data`. Matching order is:
+or another XMLTV URL, plain or gzip-compressed (`.xml.gz`, detected from the content). The backend streams and parses it in small slices without stalling other requests, keeps programmes from 3 hours ago to 36 hours ahead, and saves the EPG under `/data`. Matching order is:
 
 1. Xtream `epg_channel_id` to XMLTV channel ID;
 2. exact normalized channel/display name;
 3. Xtream short EPG if no safe XMLTV match exists.
 
-HD/FHD/4K suffixes are ignored for exact-name fallback, but ambiguous/fuzzy matches are rejected. XMLTV input is limited to 100 MB and is never parsed by the TV.
+HD/FHD/4K suffixes are ignored for exact-name fallback, but ambiguous/fuzzy matches are rejected. XMLTV input is limited to 100 MB after decompression and is never parsed by the TV.
 
 ## Remote controls
 
@@ -167,21 +166,22 @@ In **Favorites → Edit favorites**, move entries up/down or remove them. Recent
 VIDAA TV / browser
   ├─ static Preact UI ────────┐
   ├─ metadata requests ───────┼─> Express ─> Xtream player_api.php
-  └─ video / HLS fallback <───┘       ├─────> XMLTV source
-         │                            └─────> /data JSON caches
-         └── direct-play redirect ─────────> IPTV media origin
+  └─ video / HLS <────────────┘       ├─────> XMLTV source (.xml or .xml.gz)
+                                      ├─────> /data JSON caches
+                                      └─────> IPTV media origin (pass-through)
 ```
 
 - `src/navigation` — explicit focus manager and stack helpers
 - `src/platform` — browser/VIDAA key translation
 - `src/player` — native video first, dynamically loaded HLS fallback
 - `src/screens` — remote-first screens and complete async states
-- `server/xtream` — fixed-endpoint client, TTL caching, normalization
-- `server/epg` — XMLTV parser, conservative matcher, persistent cache
+- `server/xtream` — fixed-endpoint client, TTL caching, normalization, streamed catalog indexes
+- `server/epg` — incremental XMLTV parser, conservative matcher, persistent cache
+- `server/play` — playback pass-through proxy and HLS manifest rewriting
 - `server/store.ts` — atomic JSON persistence for one shared profile
 - `vidaa` — hosted-app deployment metadata and device instructions
 
-The API proxy handles metadata only. `/api/play/:kind/:id` issues a redirect assembled from backend credentials; it never streams, buffers, transcodes, or restreams media.
+`/api/play/:kind/:id` is a pass-through proxy: the TV only ever talks to this server, so provider credentials and hosts never reach the browser. Bytes are forwarded as they arrive (no buffering, transcoding or caching), `Range` requests return `206`, and the provider connection is closed as soon as the TV disconnects (for example while zapping). HLS manifests are rewritten so every segment, key and init URI points to an opaque `/api/play/hls/<token>` route, resolved against the URL the provider finally redirected to.
 
 ## VIDAA installation
 
@@ -200,7 +200,7 @@ npm install
 npm run dev
 ```
 
-Vite runs at `http://localhost:5173` and proxies to Express on 8080. Demo Mode provides channels, EPG, movies, series, seasons, and episodes.
+Vite runs at `http://localhost:5173` and proxies to Express on 8080. Configure an Xtream provider in Settings or `.env`; the tests use local provider fixtures and need no account.
 
 ```bash
 npm run typecheck
@@ -209,7 +209,15 @@ npm run build
 npm start
 ```
 
-Tests cover focus movement, Back-stack restoration, Xtream normalization, stream URL generation, XMLTV parsing/date offsets, EPG matching, and that every version source agrees.
+Tests cover focus movement, Back-stack restoration, Xtream normalization, stream URL generation, XMLTV parsing/date offsets, EPG matching, the playback proxy over real HTTP, compression and cache headers, player format selection and zapping teardown, the focus-target budget of long lists, and that every version source agrees.
+
+Further checks after `npm run build`:
+
+```bash
+npm run check:css     # compiled CSS has no flexbox gap or aspect-ratio (VIDAA's Chromium 69)
+npm run bench:scale   # 15k channels, 50k movies, gzip XMLTV with 192k programmes: memory, event loop, guide time
+npm run test:browser  # UI regressions in a local Chrome or Edge (BROWSER_PATH to choose one)
+```
 
 ## Versioning
 
@@ -235,10 +243,10 @@ Rebuild the image afterwards so the deployed server reports the new version.
 
 - `GET /health`, `/api/status`, `/api/config`
 - `PUT /api/config`, `POST /api/config/test`, `POST /api/refresh`
-- `GET /api/xtream/live-categories`, `/api/xtream/live-streams`
-- `GET /api/xtream/vod/categories`, `/api/xtream/vod`, `/api/xtream/vod/:id`
-- `GET /api/xtream/series/categories`, `/api/xtream/series`, `/api/xtream/series/:id`
-- `GET /api/epg/:channelId`, `/api/play/:kind/:id`
+- `GET /api/xtream/categories/live`, `/api/xtream/live/catalog`
+- `GET /api/xtream/vod/categories`, `/api/xtream/vod/catalog`, `/api/xtream/vod/:id`
+- `GET /api/xtream/series/categories`, `/api/xtream/series/catalog`, `/api/xtream/series/:id`
+- `GET /api/epg/:channelId`, `/api/play/:kind/:id`, `/api/play/hls/:token`
 - `GET /api/live/selection` (current channel and catalog page selected by the playback preferences)
 - `GET /api/guide` (`start`, `offset`, `category_id`, `search`; six channels per page)
 - `GET/PUT /api/favorites`, `DELETE /api/favorites/:type/:id`, `POST /api/favorites/move`

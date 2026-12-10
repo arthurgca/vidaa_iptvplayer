@@ -1,4 +1,5 @@
 import type { Program } from '../types.js';
+import { ChannelSchedule } from './channelSchedule.js';
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 export function decodeXml(value: string): string {
@@ -19,41 +20,84 @@ export function parseXmltvDate(raw: string): number {
   return utc - (sign === '+' ? offset : -offset);
 }
 
-function attr(tag: string, name: string): string {
-  const match = tag.match(new RegExp(`\\b${name}=["']([^"']*)["']`, 'i'));
-  return match ? decodeXml(match[1]!) : '';
-}
+const ATTRIBUTES = { start: /\bstart=["']([^"']*)["']/i, stop: /\bstop=["']([^"']*)["']/i, channel: /\bchannel=["']([^"']*)["']/i, id: /\bid=["']([^"']*)["']/i };
+const ELEMENT = /<(channel|programme)\b([^>]*)>([\s\S]*?)<\/\1>/g;
+const DISPLAY_NAME = /<display-name\b[^>]*>([\s\S]*?)<\/display-name>/gi;
+const TITLE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
+const DESCRIPTION = /<desc\b[^>]*>([\s\S]*?)<\/desc>/i;
 
-function content(block: string, tag: string): string {
-  const match = block.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-  return match ? decodeXml(match[1]!) : '';
+const attr = (tag: string, name: keyof typeof ATTRIBUTES) => { const match = ATTRIBUTES[name].exec(tag); return match ? decodeXml(match[1]!) : ''; };
+const content = (block: string, pattern: RegExp) => { const match = pattern.exec(block); return match ? decodeXml(match[1]!) : ''; };
+/** Copy a value out of the network chunk it was sliced from, so retained programmes never pin whole chunks in memory. */
+export const detach = (value: string) => value.length < 13 ? value : Buffer.from(value, 'utf8').toString('utf8');
+
+/**
+ * One copy of each distinct text. Guides repeat titles and synopses across reruns and channels, and
+ * every regex match or JSON.parse yields a fresh string: sharing them keeps a large guide small.
+ */
+export class StringPool {
+  private values = new Map<string, string>();
+  get(value: string) {
+    let shared = this.values.get(value);
+    if (shared === undefined) { shared = detach(value); this.values.set(shared, shared); }
+    return shared;
+  }
 }
 
 export interface ParsedXmltv { programs: Program[]; channelNames: Record<string, string[]> }
 
-export function parseXmltv(xml: string, windowStart = Date.now() - 6 * 3600_000, windowEnd = Date.now() + 48 * 3600_000): ParsedXmltv {
-  const channelNames: Record<string, string[]> = {};
-  const channelRegex = /<channel\b([^>]*)>([\s\S]*?)<\/channel>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = channelRegex.exec(xml))) {
-    const id = attr(match[1]!, 'id');
-    if (!id) continue;
+/**
+ * Incremental XMLTV reader: feed decoded text in any chunking; complete <channel> and <programme>
+ * elements are consumed and the buffer keeps only the unfinished tail. Programmes outside the
+ * retention window are dropped immediately and the rest are grouped by channel.
+ */
+export class XmltvScanner {
+  readonly channelNames = new Map<string, string[]>();
+  readonly programs = new Map<string, ChannelSchedule>();
+  programCount = 0;
+  private buffer = '';
+  private text = new StringPool();
+  constructor(private windowStart: number, private windowEnd: number) {}
+  push(text: string) {
+    const buffer = this.buffer + text;
+    ELEMENT.lastIndex = 0;
+    let consumed = 0; let match: RegExpExecArray | null;
+    while ((match = ELEMENT.exec(buffer))) {
+      consumed = ELEMENT.lastIndex;
+      if (match[1] === 'channel') this.channel(match[2]!, match[3]!); else this.programme(match[2]!, match[3]!);
+    }
+    // Keep from the last unfinished element only; text between elements is never needed again.
+    const tail = buffer.slice(consumed);
+    const open = Math.max(tail.lastIndexOf('<channel'), tail.lastIndexOf('<programme'));
+    this.buffer = open >= 0 ? detach(tail.slice(open)) : tail.slice(-16);
+  }
+  private channel(attributes: string, body: string) {
+    const id = attr(attributes, 'id'); if (!id) return;
     const names: string[] = [];
-    const nameRegex = /<display-name\b[^>]*>([\s\S]*?)<\/display-name>/gi;
-    let name: RegExpExecArray | null;
-    while ((name = nameRegex.exec(match[2]!))) names.push(decodeXml(name[1]!));
-    channelNames[id] = names.filter(Boolean);
+    DISPLAY_NAME.lastIndex = 0; let name: RegExpExecArray | null;
+    while ((name = DISPLAY_NAME.exec(body))) { const value = decodeXml(name[1]!); if (value) names.push(detach(value)); }
+    this.channelNames.set(detach(id), names);
   }
-  const programs: Program[] = [];
-  const programmeRegex = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/gi;
-  while ((match = programmeRegex.exec(xml))) {
-    const start = parseXmltvDate(attr(match[1]!, 'start'));
-    const end = parseXmltvDate(attr(match[1]!, 'stop'));
-    if (!start || !end || end <= start || end < windowStart || start > windowEnd) continue;
-    const channelId = attr(match[1]!, 'channel');
-    const title = content(match[2]!, 'title');
-    if (channelId && title) programs.push({ channelId, title, description: content(match[2]!, 'desc') || undefined, start, end });
+  private programme(attributes: string, body: string) {
+    const start = parseXmltvDate(attr(attributes, 'start'));
+    const end = parseXmltvDate(attr(attributes, 'stop'));
+    if (!start || !end || end <= start || end < this.windowStart || start > this.windowEnd) return;
+    const channelId = attr(attributes, 'channel');
+    const title = content(body, TITLE);
+    if (!channelId || !title) return;
+    let list = this.programs.get(channelId);
+    if (!list) { list = new ChannelSchedule(detach(channelId)); this.programs.set(list.channelId, list); }
+    const description = content(body, DESCRIPTION);
+    list.push(start, end, this.text.get(title), description ? this.text.get(description) : undefined);
+    this.programCount++;
   }
-  programs.sort((a, b) => a.start - b.start);
+}
+
+export function parseXmltv(xml: string, windowStart = Date.now() - 6 * 3600_000, windowEnd = Date.now() + 48 * 3600_000): ParsedXmltv {
+  const scanner = new XmltvScanner(windowStart, windowEnd);
+  scanner.push(xml);
+  const channelNames: Record<string, string[]> = {};
+  for (const [id, names] of scanner.channelNames) channelNames[id] = names;
+  const programs = [...scanner.programs.values()].flatMap(list => list.between()).sort((a, b) => a.start - b.start);
   return { programs, channelNames };
 }

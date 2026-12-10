@@ -11,10 +11,10 @@ import { HomeSettings } from './HomeSettings';
 
 const sections = ['general', 'provider', 'playback', 'data', 'home'] as const;
 type Section = typeof sections[number];
-type Field = 'language' | 'xtreamBaseUrl' | 'xtreamUsername' | 'xtreamPassword' | 'xmltvUrl' | 'demoMode' | 'preferredLiveFormat' | 'autoplayLive' | 'rememberLastChannel' | 'epgRefreshHours';
-const fields: Field[] = ['language', 'xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'demoMode', 'preferredLiveFormat', 'autoplayLive', 'rememberLastChannel', 'epgRefreshHours'];
+type Field = 'language' | 'xtreamBaseUrl' | 'xtreamUsername' | 'xtreamPassword' | 'xmltvUrl' | 'preferredLiveFormat' | 'autoplayLive' | 'rememberLastChannel' | 'epgRefreshHours';
+const fields: Field[] = ['language', 'xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'preferredLiveFormat', 'autoplayLive', 'rememberLastChannel', 'epgRefreshHours'];
 const controlKeys: Record<Section, string[]> = {
-  general: ['language'], provider: ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'demoMode', 'test'],
+  general: ['language'], provider: ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'test'],
   playback: ['preferredLiveFormat', 'autoplayLive', 'rememberLastChannel'], data: ['xmltvUrl', 'epgRefreshHours', 'refresh', 'clear-content', 'clear-all'], home: ['home:continueWatching', 'home:restore']
 };
 const key = (value: string) => `settings:${value}`;
@@ -191,7 +191,7 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
   const test = () => {
     if (!validUrls(['xtreamBaseUrl'])) return;
     void run('test', async () => {
-      try { const result = await api.testConfig(config); setMessage(t(result.message === 'demo' ? 'settings.ui.demo' : 'settings.ui.connected')); }
+      try { await api.testConfig(config); setMessage(t('settings.ui.connected')); }
       catch (reason) {
         const code = reason instanceof Error ? reason.message : '';
         setError(['timeout', 'auth', 'response', 'unreachable', 'missing'].includes(code) ? t(`settings.ui.${code}` as TranslationKey) : t('settings.ui.failed'));
@@ -235,12 +235,12 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
     <form className="settings-form" onSubmit={event => event.preventDefault()}>
       <div className="settings-pane" ref={pane} key={section} aria-label={t(`settings.ui.${section}`)}>
         <h2>{t(`settings.ui.${section}`)}</h2>{section !== 'home' && <p className="settings-section-help">{t(`settings.ui.${section === 'general' ? 'generalHelp' : section === 'provider' ? 'providerHelp' : section === 'playback' ? 'playbackHelp' : 'dataHelp'}`)}</p>}
-        {section === 'home' && <HomeSettings key={baseline?.homeProviderKey} value={config.homePreferences ?? null} busy={Boolean(busy)} locked={!config.configured || ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'demoMode'].some(name => name in edits)} change={value => {
+        {section === 'home' && <HomeSettings key={baseline?.homeProviderKey} value={config.homePreferences ?? null} busy={Boolean(busy)} locked={!config.configured || ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword'].some(name => name in edits)} change={value => {
           if (busyRef.current) return;
           setConfig(previous => previous ? { ...previous, homePreferences: value } : previous); setMessage(''); setError('');
         }} />}
         {section === 'general' && <>{select('language', t('settings.language'), LANGUAGES.map(option => ({ ...option })))}<p className="app-version">{serverVersion === APP_VERSION ? t('settings.version', { version: APP_VERSION }) : t('settings.versionMismatch', { app: APP_VERSION, server: serverVersion })}</p></>}
-        {section === 'provider' && <>{input('xtreamBaseUrl', t('settings.server'))}{input('xtreamUsername', t('settings.username'))}{input('xtreamPassword', t('settings.password'), config.passwordConfigured ? t('settings.ui.passwordHelp') : undefined)}{toggle('demoMode', t('settings.demoMode'), t('settings.ui.demoHelp'))}<div className="settings-inline-action">{button('test', t('settings.test'), test)}</div></>}
+        {section === 'provider' && <>{input('xtreamBaseUrl', t('settings.server'))}{input('xtreamUsername', t('settings.username'))}{input('xtreamPassword', t('settings.password'), config.passwordConfigured ? t('settings.ui.passwordHelp') : undefined)}<div className="settings-inline-action">{button('test', t('settings.test'), test)}</div></>}
         {section === 'playback' && <>{select('preferredLiveFormat', t('settings.liveFormat'), [{ value: 'auto', label: t('settings.liveFormat.auto') }, { value: 'hls', label: 'HLS' }, { value: 'ts', label: 'MPEG-TS' }])}{toggle('autoplayLive', t('settings.autoplayLive'))}{toggle('rememberLastChannel', t('settings.rememberChannel'))}</>}
         {section === 'data' && <>{input('xmltvUrl', t('settings.xmltv') + ' · ' + t('settings.optional'))}{select('epgRefreshHours', t('settings.epgRefresh'), [3, 6, 12].map(hours => ({ value: String(hours), label: t('settings.epgRefresh.hours', { count: hours }) })), t('settings.ui.epgHelp'))}{!firstRun && <div className="settings-maintenance"><p>{t('settings.ui.refreshHelp')}</p>{button('refresh', t('settings.refresh'), () => maintenance('refresh'))}<p>{t('settings.ui.clearHelp')}</p>{button('clear-content', t('settings.ui.clearContent'), () => maintenance('content'), true)}{button('clear-all', t('settings.ui.clearAll'), () => maintenance('all'), true)}</div>}</>}
       </div>

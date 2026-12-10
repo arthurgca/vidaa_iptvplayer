@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, clearMovieWindows } from '../src/api/client';
+import { api, clearMovieWindows, liveFormat } from '../src/api/client';
 
 afterEach(() => { clearMovieWindows(); vi.restoreAllMocks(); });
 
@@ -16,15 +16,22 @@ it('resolves the captured player revision before sending a checkpoint and clears
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it('requests 20 live channels per page while preserving filters and offset', async () => {
-  const result = { offset: 40, limit: 20, total: 205, items: [] };
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(result)));
-  expect(await api.channels('news', 40, 'match')).toEqual(result);
-  const params = new URL(fetch.mock.calls[0]![0] as string, 'http://localhost').searchParams;
-  expect(params.get('limit')).toBe('20');
-  expect(params.get('offset')).toBe('40');
-  expect(params.get('category_id')).toBe('news');
-  expect(params.get('search')).toBe('match');
+it('shares five-minute category lists per kind and clears them with the catalog caches', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify([{ id: '1', name: 'Drama' }])));
+  await Promise.all([api.vodCategories(), api.vodCategories(), api.seriesCategories(), api.liveCategories()]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/xtream/vod/categories', '/api/xtream/series/categories', '/api/xtream/categories/live']);
+  await api.vodCategories(); expect(fetch).toHaveBeenCalledTimes(3);
+  clearMovieWindows(); await api.vodCategories(); expect(fetch).toHaveBeenCalledTimes(4);
+  fetch.mockRejectedValueOnce(new Error('offline')); clearMovieWindows();
+  await expect(api.seriesCategories()).rejects.toThrow('offline');
+  await api.seriesCategories(); expect(fetch).toHaveBeenCalledTimes(6);
+});
+
+it('tracks the server live format from status and saved settings', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ version: '1', configured: true, preferredLiveFormat: 'hls' })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ preferredLiveFormat: 'ts' })));
+  await api.status(); expect(liveFormat()).toBe('hls');
+  await api.saveConfig({ preferredLiveFormat: 'ts' }); expect(liveFormat()).toBe('ts');
 });
 
 it('shares movie window requests, keeps six windows, evicts failures and invalidates on refresh', async () => {

@@ -1,7 +1,7 @@
 import { RemoteHint } from '../components/RemoteHint';
 import type HlsType from 'hls.js';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { api } from '../api/client';
+import { api, liveFormat } from '../api/client';
 import { isEpgFresh, loadEpg, peekEpg, programProgress } from '../api/epg';
 import { formatTime, Image, Progress } from '../components/common';
 import { useTranslate } from '../i18n/I18nContext';
@@ -100,6 +100,24 @@ export function parseMediaDuration(value: string | undefined) {
   return Math.max(0, hours * 3600 + minutes * 60 + seconds);
 }
 
+/** The hls.js chunk, fetched once and shared by every later HLS start (zapping restarts the engine often). */
+let hlsEngine: Promise<typeof HlsType> | undefined;
+const loadHls = () => hlsEngine ??= import('hls.js').then(module => module.default, error => { hlsEngine = undefined; throw error; });
+
+/** Release the network connection and hardware decoder now, instead of whenever the element is collected. */
+export function resetVideoElement(element: HTMLMediaElement) {
+  try { element.pause(); } catch { /* already detached */ }
+  element.removeAttribute('src');
+  try { element.load(); } catch { /* engines without load() keep the cleared source */ }
+}
+
+/** The live delivery format for this session: the server preference, else the channel, with one auto-mode alternate. */
+export function liveExtension(extension: string | undefined, alternate = false) {
+  const preferred = liveFormat();
+  const base = preferred === 'hls' ? 'm3u8' : preferred === 'ts' ? 'ts' : extension === 'm3u8' ? 'm3u8' : 'ts';
+  return alternate ? (base === 'm3u8' ? 'ts' : 'm3u8') : base;
+}
+
 export const BROWSE_ROWS = 6;
 export const EPG_DEBOUNCE_MS = 250;
 export const PROGRESS_SAVE_INTERVAL_MS = 15_000;
@@ -119,6 +137,9 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
   const generation = useRef(0); const recovery = useRef(new RecoveryBudget());
   const retryTimer = useRef<number>(); const stallTimer = useRef<number>(); const healthyTimer = useRef<number>();
   const restartAt = useRef<number>();
+  /** Auto mode tries the other live format once, before the recovery budget is spent on a format the TV cannot play. */
+  const alternateFormat = useRef(false);
+  const [choice, setChoice] = useState(0);
   const session = useRef<{ media: Playable; position: number; duration: number; completed: boolean; started: boolean; historyVersion: Promise<number> }>();
   const [attempt, setAttempt] = useState(0); const [options, setOptions] = useState(false);
   const [audio, setAudio] = useState<TrackChoice[]>([]); const [subtitles, setSubtitles] = useState<TrackChoice[]>([]);
@@ -143,9 +164,13 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     setAudio(audioChoices(element, hls.current)); setSubtitles(subtitleChoices(element, hls.current));
   };
   const clearRecoveryTimers = () => { window.clearTimeout(retryTimer.current); retryTimer.current = undefined; window.clearTimeout(stallTimer.current); stallTimer.current = undefined; window.clearTimeout(healthyTimer.current); };
-  const fail = () => { clearRecoveryTimers(); setState('error'); };
+  const canSwitchFormat = () => active.type === 'live' && liveFormat() === 'auto' && !alternateFormat.current && !session.current?.started;
+  const switchFormat = () => { clearRecoveryTimers(); alternateFormat.current = true; void start(); };
+  const stop = () => { clearRecoveryTimers(); setChoice(0); setState('error'); };
+  const fail = () => { if (canSwitchFormat()) switchFormat(); else stop(); };
   const recover = (repair?: () => void) => {
     if (retryTimer.current !== undefined || session.current?.completed) return;
+    if (canSwitchFormat()) { switchFormat(); return; }
     window.clearTimeout(healthyTimer.current); window.clearTimeout(stallTimer.current);
     const delay = recovery.current.nextDelay();
     if (delay === undefined) { fail(); return; }
@@ -164,13 +189,16 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     window.clearTimeout(stallTimer.current); stallTimer.current = undefined;
     setState('loading'); setPosition(0); setDuration(0); setBuffered(0); resumeApplied.current = false;
     hls.current?.destroy(); hls.current = undefined; setAudio([]); setSubtitles([]);
-    const url = api.playUrl(active.type, active.id, active.extension);
-    const isHls = active.extension === 'm3u8' || (active.type === 'live' && url.includes('ext=m3u8'));
-    setTechnical({ format: streamFormat(active.extension, isHls, t('player.tech.stream')) });
-    const play = () => { void element.play().catch((error: Error) => { if (expected !== generation.current || error.name === 'AbortError') return; error.name === 'NotAllowedError' || error.name === 'NotSupportedError' ? fail() : recover(); }); };
+    if (element.getAttribute('src')) resetVideoElement(element);
+    // The player, not the server, decides the live format, so hls.js is used exactly when the stream is HLS.
+    const extension = active.type === 'live' ? liveExtension(active.extension, alternateFormat.current) : active.extension;
+    const url = api.playUrl(active.type, active.id, extension);
+    const isHls = extension === 'm3u8';
+    setTechnical({ format: streamFormat(extension, isHls, t('player.tech.stream')) });
+    const play = () => { void element.play().catch((error: Error) => { if (expected !== generation.current || error.name === 'AbortError') return; error.name === 'NotAllowedError' ? stop() : error.name === 'NotSupportedError' ? fail() : recover(); }); };
     try {
       if (isHls && !element.canPlayType('application/vnd.apple.mpegurl')) {
-        const Hls = (await import('hls.js')).default;
+        const Hls = await loadHls();
         if (expected !== generation.current) return;
         if (!Hls.isSupported()) { fail(); return; }
         const instance = new Hls({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 30 }); hls.current = instance;
@@ -216,7 +244,6 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     const target = clampSeekTime(nextPosition, nextDuration);
     element.currentTime = target; syncPlayback(); show();
   };
-  const selectAspectMode = (mode: AspectMode) => { setAspectMode(mode); saveAspectMode(mode); show(); };
   const cycleAspectMode = (direction = 1) => { setAspectMode((current) => { const next = nextAspectMode(current, direction); saveAspectMode(next); return next; }); show(); };
   const applyResume = () => {
     const element = video.current; if (!element || resumeApplied.current || active.type === 'live') return;
@@ -236,7 +263,8 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     const historyVersion = api.historyVersion();
     void historyVersion.catch(() => undefined); // Save attempts retain the failure; never send an unversioned checkpoint.
     const record = { media: active, position: active.resumeAt || 0, duration: 0, completed: false, started: false, historyVersion };
-    session.current = record; recovery.current.reset(); setAttempt(0); restartAt.current = undefined;
+    session.current = record; recovery.current.reset(); setAttempt(0); restartAt.current = undefined; alternateFormat.current = false;
+    const element = video.current;
     if (active.type === 'live') liveChannelChanged?.(active.item as Channel);
     void start();
     const checkpoint = () => { syncPlayback(); void saveSession(record); };
@@ -255,8 +283,22 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
       syncPlayback();
       if (record.started) void saveSession(record);
       hls.current?.destroy(); hls.current = undefined; window.clearTimeout(hideTimer.current);
+      if (element) resetVideoElement(element);
     };
   }, [active.type, active.id]);
+  // A live channel opened from Home, Favorites or Recent gets the full catalog for CH+/CH- and the browse bar.
+  useEffect(() => {
+    if (media.type !== 'live' || media.channels) return;
+    let current = true;
+    void api.liveCatalog().then(catalog => {
+      if (!current || !catalog.length) return;
+      setActive(value => {
+        if (value.type !== 'live' || value.channels) return value;
+        return { ...value, channels: catalog.some(channel => channel.id === value.id) ? catalog : [value.item as Channel, ...catalog] };
+      });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
   useEffect(() => {
     const element = video.current; if (!element) return;
     const lists = [element.textTracks, element.audioTracks].filter((list): list is NonNullable<typeof list> => Boolean(list));
@@ -264,7 +306,7 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     return () => { for (const list of lists) for (const event of ['addtrack', 'removetrack', 'change']) list.removeEventListener(event, refreshTracks); };
   }, [active.id]);
   useEffect(() => { let current = true; setEpg(undefined); if (active.type === 'live') void loadEpg(active.id).then((value) => { if (current) setEpg(value); }).catch(() => undefined); return () => { current = false; }; }, [active.id]);
-  useEffect(() => { const index = channels.findIndex((channel) => channel.id === active.id); if (index >= 0) setBrowseIndex(index); }, [active.id]);
+  useEffect(() => { const index = channels.findIndex((channel) => channel.id === active.id); if (index >= 0) setBrowseIndex(index); }, [active.id, channels.length]);
   // Browsing is preview only: the cursor pulls the highlighted channel's EPG after a pause, so holding a
   // D-pad key scrolls without firing a request per row, and the cache answers rows already visited.
   useEffect(() => {
@@ -282,8 +324,14 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
       if (action === 'BACK') { if (options) { closeOptions(); return true; } if (state === 'error' || state === 'ended') return false; if (browsing) { setBrowsing(false); return true; } if (overlay) { setOverlay(false); return true; } return false; }
       if (action === 'OPTIONS') { options ? closeOptions() : openOptions(); return true; }
       if (options && (action === 'SELECT' || action.startsWith('NAV_'))) return false;
+      // Error and end-of-playback choices are a remote-driven row: Left/Right moves, OK activates.
+      if (state === 'error' || state === 'ended') {
+        const choices = state === 'error' ? [retry, close] : upcoming ? [playNext, close] : [close];
+        if (action === 'NAV_LEFT' || action === 'NAV_RIGHT') { setChoice(Math.max(0, Math.min(choices.length - 1, choice + (action === 'NAV_LEFT' ? -1 : 1)))); return true; }
+        if (action === 'SELECT') { choices[Math.min(choice, choices.length - 1)]!(); return true; }
+      }
       if (action === 'NAV_DOWN' && active.type !== 'live') { openOptions(); return true; }
-      if (action === 'SELECT') { if (state === 'error') { retry(); return true; } if (state === 'ended') { upcoming ? playNext() : close(); return true; } if (browsing) { switchChannel(browseIndex); return true; } overlay ? openOptions() : show(); return true; }
+      if (action === 'SELECT') { if (browsing) { switchChannel(browseIndex); return true; } overlay ? openOptions() : show(); return true; }
       if (action === 'NAV_LEFT' && active.type === 'live') { setBrowsing(true); setOverlay(true); return true; }
       if (browsing && action === 'NAV_UP') { setBrowseIndex((value) => Math.max(0, value - 1)); return true; }
       if (browsing && action === 'NAV_DOWN') { setBrowseIndex((value) => Math.min(channels.length - 1, value + 1)); return true; }
@@ -301,7 +349,7 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
       return true;
     });
     return () => registerAction(null);
-  }, [active, overlay, browsing, browseIndex, state, options, autoNext, attempt]);
+  }, [active, overlay, browsing, browseIndex, state, options, autoNext, attempt, choice]);
   const saveSession = (record = session.current) => {
     if (!record?.started) return Promise.resolve();
     return api.watched({ type: record.media.type, id: record.media.id, item: record.media.item, series: record.media.series, position: record.position, duration: record.duration, completed: record.completed, checkpointAt: checkpointTime(), historyVersion: record.historyVersion }, true).then(() => undefined).catch(() => undefined);
@@ -310,7 +358,7 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
     if (active.type === 'live') { recover(); return; }
     if (!session.current || session.current.completed) return;
     syncPlayback(); session.current.completed = true; session.current.started = true;
-    void saveSession(); setState('ended'); setOverlay(true); window.clearTimeout(hideTimer.current);
+    void saveSession(); setChoice(0); setState('ended'); setOverlay(true); window.clearTimeout(hideTimer.current);
     if (autoNext && upcoming) playNext();
   };
   const playing = () => {
@@ -331,6 +379,7 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
   };
   const mediaError = () => {
     if (hls.current) return; // Fatal HLS errors are handled by the engine's typed error event.
+    if (!video.current?.getAttribute('src')) return; // A deliberate teardown, not a playback failure.
     const code = video.current?.error?.code;
     if (code === 3 || code === 4) fail(); else recover();
   };
@@ -345,10 +394,11 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
   const browseRows = useMemo(() => channels.slice(browseRange.start, browseRange.end).map((channel, offset) => ({ channel, index: browseRange.start + offset, epg: peekEpg(channel.id) })), [channels, browseRange.start, browseRange.end, epgRevision]);
   const quality = technical.width && technical.height ? `${technical.width} × ${technical.height}${technical.frameRate ? ` · ${Math.round(technical.frameRate)} FPS` : ''}` : technical.frameRate ? `${Math.round(technical.frameRate)} FPS` : undefined;
   const technicalRows = [[t('player.tech.format'), technical.format], [t('player.tech.quality'), quality], [t('player.tech.video'), codecName(technical.videoCodec)], [t('player.tech.audio'), codecName(technical.audioCodec)], [t('player.tech.bitrate'), bitrateLabel(technical.bitrate)]].filter((row): row is string[] => Boolean(row[1]));
+  const modalAction = (index: number, label: string, run: () => void) => <button key={index} type="button" tabIndex={-1} className={`player-action${choice === index ? ' selected' : ''}`} aria-current={choice === index ? 'true' : undefined} onClick={run}>{label}</button>;
   const aspectLabels: Record<AspectMode, string> = { auto: t('player.aspect.auto'), '16:9': '16:9', '4:3': '4:3', zoom: t('player.aspect.zoom'), stretch: t('player.aspect.stretch') };
   return <main className="player-screen"><video ref={video} className={`video-aspect-${aspectMode.replace(':', '-')}`} autoplay playsInline onLoadedMetadata={() => { updateDimensions(); refreshTracks(); applyResume(); }} onDurationChange={() => { applyResume(); syncPlayback(); }} onCanPlay={applyResume} onTimeUpdate={syncPlayback} onProgress={syncPlayback} onSeeking={syncPlayback} onResize={updateDimensions} onPlaying={playing} onPause={() => { if (state === 'playing') { setState('paused'); window.clearTimeout(healthyTimer.current); window.clearTimeout(stallTimer.current); stallTimer.current = undefined; syncPlayback(); void saveSession(); } }} onWaiting={waiting} onStalled={waiting} onEnded={ended} onError={mediaError} />
     {state === 'loading' && <div className="player-status"><span className="spinner" />{attempt ? t('player.reconnecting', { attempt }) : t('player.loading')}</div>}
-    {state === 'error' && <div className="player-error"><h2>{t('player.error.title')}</h2><p>{t('player.error.body')}</p><div><button onClick={retry}>{t('common.retry')}</button><button onClick={close}>{t('common.back')}</button></div><small><RemoteHint id="player.error.hint" /></small></div>}
+    {state === 'error' && <div className="player-error"><h2>{t('player.error.title')}</h2><p>{t('player.error.body')}</p><div className="player-actions">{modalAction(0, t('common.retry'), retry)}{modalAction(1, t('common.back'), close)}</div><small><RemoteHint id="player.error.hint" /></small></div>}
     {browsing && <aside className="browse-bar" aria-label={t('player.browse.label')}><div className="browse-heading"><h2>{t('player.browse.title')}</h2><span>{browseIndex + 1} / {channels.length}</span></div>
       <div className="browse-rows">{browseRows.map(({ channel, index, epg: row }) => {
         const highlighted = index === browseIndex;
@@ -363,7 +413,7 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
           </div>
         </div>;
       })}</div><small className="browse-hint"><RemoteHint id="player.browse.hint" /></small></aside>}
-    {state === 'ended' && <div className="player-ended"><h2>{t('player.ended')}</h2>{upcoming && <button onClick={playNext}>{t('player.nextEpisode', { name: upcoming.name })}</button>}<button onClick={close}>{t('common.back')}</button></div>}
+    {state === 'ended' && <div className="player-ended"><h2>{t('player.ended')}</h2><div className="player-actions">{upcoming && modalAction(0, t('player.nextEpisode', { name: upcoming.name }), playNext)}{modalAction(upcoming ? 1 : 0, t('common.back'), close)}</div></div>}
     {options && <PlayerOptions audio={audio} subtitles={subtitles} selectAudio={(index) => { if (video.current) selectAudio(video.current, index, hls.current); refreshTracks(); }} selectSubtitle={(index) => { if (video.current) selectSubtitle(video.current, index, hls.current); refreshTracks(); }} next={upcoming ? { name: upcoming.name, play: playNext } : undefined} autoNext={active.type === 'series' ? autoNext : undefined} toggleAutoNext={toggleAutoNext} close={closeOptions} />}
     {overlay && state !== 'error' && <section className="player-overlay">
       <div className="player-now"><Image src={logo} alt={title} className="overlay-logo" /><div><span className="eyebrow">{active.type === 'live' ? t('player.liveNow') : active.type === 'movie' ? t('player.movie') : t('player.episode')}</span><h1>{title}</h1>{epg?.current && <><strong>{epg.current.title}</strong><small>{formatTime(epg.current.start)} – {formatTime(epg.current.end)}</small></>}</div></div>
@@ -372,8 +422,9 @@ export function Player({ media, registerAction, close, liveChannelChanged }: { m
         <div className="timeline-control" role="slider" aria-label={t('player.timeline.label')} aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(position)} aria-valuetext={t('player.timeline.valueText', { position: formatPlaybackTime(position), duration: duration ? formatPlaybackTime(duration) : t('player.timeline.unknown') })}><div className="timeline-track" aria-hidden="true"><div className="timeline-buffered" style={{ width: `${bufferedPercent}%` }} /><div className="timeline-played" style={{ width: `${playedPercent}%` }} /><div className="timeline-thumb" style={{ left: `${playedPercent}%` }} /></div></div>
       </div>}
       <div className="playback-tech" aria-label={t('player.tech.label')}>{technicalRows.map(([label, value]) => <span key={label}><small>{label}</small><strong>{value}</strong></span>)}</div>
-      <div className="aspect-options" role="radiogroup" aria-label={t('player.aspect.label')}><small>{t('player.aspect.label')}</small>{ASPECT_MODES.map((mode) => <button key={mode} type="button" role="radio" aria-checked={aspectMode === mode} className={aspectMode === mode ? 'active' : ''} onClick={() => selectAspectMode(mode)}>{aspectLabels[mode]}</button>)}</div>
-      <button className="secondary-button player-options-button" onClick={openOptions}>{t('player.options')}</button><div className="overlay-hints">{active.type === 'live' ? <><span><RemoteHint id="player.hint.changeChannel" /></span><span><RemoteHint id="player.hint.browse" /></span><span><RemoteHint id="player.hint.aspectLive" /></span></> : <><span><RemoteHint id="player.hint.rewind" /></span><span><RemoteHint id="player.hint.forward" /></span><span><RemoteHint id="player.hint.aspectVod" /></span></>}<span><RemoteHint id="player.optionsHint" /></span><span><RemoteHint id="player.hint.exit" /></span></div>
+      {/* Indicators, not mouse-only buttons: the remote cycles the ratio and OK/Options opens the menu. */}
+      <div className="aspect-options" aria-label={t('player.aspect.label')}><small>{t('player.aspect.label')}</small>{ASPECT_MODES.map((mode) => <span key={mode} aria-current={aspectMode === mode ? 'true' : undefined} className={aspectMode === mode ? 'active' : ''}>{aspectLabels[mode]}</span>)}</div>
+      <div className="overlay-hints">{active.type === 'live' ? <><span><RemoteHint id="player.hint.changeChannel" /></span><span><RemoteHint id="player.hint.browse" /></span><span><RemoteHint id="player.hint.aspectLive" /></span></> : <><span><RemoteHint id="player.hint.rewind" /></span><span><RemoteHint id="player.hint.forward" /></span><span><RemoteHint id="player.hint.aspectVod" /></span></>}<span><RemoteHint id="player.optionsHint" /></span><span><RemoteHint id="player.hint.exit" /></span></div>
     </section>}
   </main>;
 }

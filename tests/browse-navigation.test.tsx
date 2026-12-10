@@ -22,7 +22,7 @@ async function open(kind: 'live' | 'movies' | 'series') {
 }
 beforeEach(() => {
   container = document.createElement('div'); document.body.append(container);
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false, home: { homeProviderKey: '', homePreferences: null } });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false, home: { homeProviderKey: '', homePreferences: null } });
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
   vi.spyOn(api, 'history').mockResolvedValue([]);
   vi.spyOn(api, 'liveSelection').mockResolvedValue({ channels: items, offset: 0 });
@@ -37,8 +37,6 @@ beforeEach(() => {
   vi.spyOn(api, 'movieWindow').mockImplementation(windowPage);
   vi.spyOn(api, 'seriesWindow').mockImplementation(windowPage);
   const preview = { items: items.slice(0, 12), offset: 0, total: items.length, limit: 12 };
-  vi.spyOn(api, 'vod').mockResolvedValue(preview);
-  vi.spyOn(api, 'series').mockResolvedValue(preview);
 });
 afterEach(() => { act(() => render(null, container)); container.remove(); vi.restoreAllMocks(); });
 

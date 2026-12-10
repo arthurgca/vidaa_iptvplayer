@@ -29,12 +29,12 @@ async function mountRecent() {
 }
 beforeEach(() => {
   persisted = sample(); container = document.createElement('div'); document.body.append(container);
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
   vi.spyOn(api, 'config').mockResolvedValue({ homePreferences: null, homeProviderKey: 'fixture' } as Awaited<ReturnType<typeof api.config>>);
   vi.spyOn(api, 'history').mockImplementation(async () => [...persisted]);
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
-  vi.spyOn(api, 'vod').mockResolvedValue({ items: [], offset: 0, total: 0, limit: 12 });
-  vi.spyOn(api, 'series').mockResolvedValue({ items: [], offset: 0, total: 0, limit: 12 });
+  vi.spyOn(api, 'movieWindow').mockResolvedValue({ items: [], offset: 0, total: 0, limit: 120 });
+  vi.spyOn(api, 'seriesWindow').mockResolvedValue({ items: [], offset: 0, total: 0, limit: 120 });
   vi.spyOn(api, 'seriesInfo').mockResolvedValue({ item: show, episodes: sample().filter(row => row.type === 'series').map(row => row.item) as import('../src/types').Episode[] });
   vi.spyOn(api, 'forget').mockImplementation(async (type, id) => { persisted = persisted.filter(row => row.type !== type || row.id !== id); });
   vi.spyOn(api, 'clearHistory').mockImplementation(async () => { persisted = []; });

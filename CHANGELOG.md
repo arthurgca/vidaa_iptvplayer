@@ -12,6 +12,12 @@ so the tagged commit already carries its notes.
 
 ### Added
 
+- XMLTV guides may be gzip-compressed (`.xml.gz`); the server detects them from their content.
+- Playback goes through a pass-through proxy: provider credentials and hosts stay on the server, seeking uses `Range`/`206`, HLS manifests are rewritten to opaque same-origin URIs, and the provider connection closes as soon as the TV leaves a stream.
+- In Auto live format, a channel that fails before it starts playing is retried once in the other format (MPEG-TS ↔ HLS).
+- Error and end-of-playback choices are reachable with the remote (Left/Right, then OK).
+- Channel up/down works for live channels opened from Home, Favorites, or Recent.
+- `npm run check:css` and `npm run bench:scale` verify Chromium 69 CSS compatibility and large-catalog performance.
 - Live TV, movies, and series have remote-accessible Previous/Next catalog pages with result ranges. Filters reset pagination, and returning from playback or details restores the catalog page and focused item.
 - The player now offers persistent Auto, 16:9, 4:3, Zoom, and Stretch aspect-ratio modes, selectable from the overlay or TV remote.
 - Movie and episode detail screens offer resume and start-over actions. Series show watched episodes and a continuation shortcut.
@@ -22,11 +28,21 @@ so the tagged commit already carries its notes.
 
 ### Changed
 
+- Large provider catalogs and XMLTV files are streamed and indexed in time slices; the server keeps answering while they load, and memory stays bounded (see `npm run bench:scale`).
+- API responses and hashed assets are gzip-compressed; hashed assets are cached for a year as immutable. A Content-Security-Policy restricts the UI to this server.
+- The startup bundle is smaller: language dictionaries, Settings, and the TV guide load on demand.
+- Layout no longer uses flexbox `gap` or `aspect-ratio`, which VIDAA's Chromium 69 ignores.
+- Long category pickers and episode lists keep a bounded number of focus targets mounted.
 - Playback recovers from temporary network failures and stalls with three bounded retries, retaining the VOD position. Progress is also saved on pause and completion.
 - Library writes are serialized to keep simultaneous history and favorite updates from colliding on disk.
 - Directional navigation now follows the actual positions of controls before
   consulting list indexes, prevents grid row wrapping, and keeps button focus
   registrations stable across rerenders.
+
+### Removed
+
+- Demo Mode (`DEMO_MODE`) and its sample catalog; tests use local provider fixtures instead.
+- Unindexed legacy catalog routes (`/api/xtream/live-categories`, `/api/xtream/live-streams`, `/api/xtream/vod`, `/api/xtream/series`, `/api/xtream/streams/live`).
 
 ## [1.2.2] - 2026-08-26
 

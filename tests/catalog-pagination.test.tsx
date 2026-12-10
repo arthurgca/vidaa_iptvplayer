@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../src/App';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App, preloadScreens } from '../src/App';
+
+// Settings and the Guide are lazy route chunks; load them up front so navigation renders synchronously.
+beforeAll(() => preloadScreens());
 import { api } from '../src/api/client';
 import type { Channel, Page, VodItem } from '../src/types';
 
@@ -21,9 +24,8 @@ beforeEach(() => {
   vi.spyOn(api, 'vodCategories').mockResolvedValue([{ id: 'drama', name: 'Drama' }]);
   vi.spyOn(api, 'seriesCategories').mockResolvedValue([{ id: 'drama', name: 'Drama' }]);
   vi.spyOn(api, 'liveCatalog').mockResolvedValue(channels);
-  vi.spyOn(api, 'channels').mockImplementation(async (_category, offset = 0) => page(channels, offset, 20));
-  vi.spyOn(api, 'vod').mockImplementation(async (_category, offset = 0) => page(movies, offset, 60));
-  vi.spyOn(api, 'series').mockImplementation(async (_category, offset = 0) => page(movies, offset, 60));
+  vi.spyOn(api, 'movieWindow').mockImplementation(async (_category, offset = 0) => page(movies, offset, 120));
+  vi.spyOn(api, 'seriesWindow').mockImplementation(async (_category, offset = 0) => page(movies, offset, 120));
   vi.spyOn(api, 'epg').mockResolvedValue({ progress: 0 });
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
 });
@@ -35,7 +37,7 @@ afterEach(() => {
 
 describe('catalog pagination', () => {
   it('pages TV Guide channels without changing the time window and focuses the new first channel', async () => {
-    vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false });
+    vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
     vi.spyOn(api, 'liveSelection').mockResolvedValue({ offset: 0, channels: channels.slice(0, 20) });
     vi.spyOn(api, 'guide').mockImplementation(async (start, offset = 0) => ({ start, end: start + 3 * 3600_000, offset, limit: 6, total: 13, items: channels.slice(offset, Math.min(offset + 6, 13)).map((channel) => ({ channel, programs: [] })) }));
     act(() => render(<App />, container)); await settle();

@@ -114,10 +114,9 @@ describe('Series virtual grid and remote', () => {
     expect(focus.focused).toBe('series:item:114');
   });
   it('restores category, search and focused movie through the existing details route', async () => {
-    vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false });
+    vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
     vi.spyOn(api, 'history').mockResolvedValue([]); vi.spyOn(api, 'favorites').mockResolvedValue([]);
-    vi.spyOn(api, 'vod').mockResolvedValue({ items: movies.slice(0, 12), total: movies.length, offset: 0, limit: 12 });
-    vi.spyOn(api, 'series').mockResolvedValue({ items: [], total: 0, offset: 0, limit: 12 });
+    vi.spyOn(api, 'movieWindow').mockResolvedValue({ items: movies.slice(0, 12), total: movies.length, offset: 0, limit: 120 });
     vi.spyOn(api, 'seriesInfo').mockResolvedValue({item: movies[150]!, episodes: []});
     await mount(undefined, undefined, true);
     act(() => (container.querySelectorAll('.home-card')[2] as HTMLButtonElement).click()); await settle(); await ready();

@@ -10,7 +10,6 @@ export interface AppConfig {
   preferredLiveFormat: 'auto' | 'hls' | 'ts';
   autoplayLive: boolean;
   rememberLastChannel: boolean;
-  demoMode: boolean;
   language: Language;
   homePreferences?: import('./homePreferences.js').HomePreferences | null;
   homeProviderKey?: string;

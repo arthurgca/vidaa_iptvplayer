@@ -33,6 +33,8 @@ export class FocusManager {
   }
   subscribe(listener: (key: string) => void) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   get focused() { return this.current; }
+  /** Focus targets currently registered (screens keep this bounded; see tests/focus-budget). */
+  get size() { return this.nodes.size; }
   get focusedGroup() { return this.nodes.get(this.current)?.group; }
   get rootScope() { return this.scope === 'root'; }
   focusGroupFirst(group: string) {

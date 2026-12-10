@@ -32,11 +32,11 @@ const key = async (key: string) => { act(() => { document.dispatchEvent(new Keyb
 beforeEach(() => {
   vi.spyOn(api, 'config').mockResolvedValue({ homePreferences: null, homeProviderKey: 'fixture' } as Awaited<ReturnType<typeof api.config>>);
   container = document.createElement('div'); document.body.append(container);
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
   vi.spyOn(api, 'history').mockResolvedValue([episodeRow, row]);
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
-  vi.spyOn(api, 'vod').mockResolvedValue({ items: [item], offset: 0, total: 1, limit: 12 });
-  vi.spyOn(api, 'series').mockResolvedValue({ items: [show], offset: 0, total: 1, limit: 12 });
+  vi.spyOn(api, 'movieWindow').mockResolvedValue({ items: [item], offset: 0, total: 1, limit: 120 });
+  vi.spyOn(api, 'seriesWindow').mockResolvedValue({ items: [show], offset: 0, total: 1, limit: 120 });
   vi.spyOn(api, 'seriesInfo').mockResolvedValue({ item: show, episodes });
   vi.mocked(Player).mockClear();
 });
@@ -73,30 +73,30 @@ describe('Continue Watching selection', () => {
 
 describe('bounded shelves and remote fallbacks', () => {
   const home = () => <Home open={vi.fn()} movie={vi.fn()} series={vi.fn()} resume={vi.fn()} favorite={vi.fn()} />;
-  it('requests 12-item Home pages, bounds even oversized responses and never fetches card details', async () => {
-    vi.mocked(api.vod).mockResolvedValue({ items: Array.from({ length: 60 }, (_, i) => ({ ...item, id: String(i) })), offset: 0, total: 600, limit: 12 });
+  it('reads the indexed catalog window for Home, bounds even oversized responses and never fetches card details', async () => {
+    vi.mocked(api.movieWindow).mockResolvedValue({ items: Array.from({ length: 60 }, (_, i) => ({ ...item, id: String(i) })), offset: 0, total: 600, limit: 120 });
     const details = vi.spyOn(api, 'vodInfo');
     await mount(home());
-    expect(api.vod).toHaveBeenCalledWith(undefined, 0, '', 12);
-    expect(api.series).toHaveBeenCalledWith(undefined, 0, '', 12);
+    expect(api.movieWindow).toHaveBeenCalledWith('', 0, '', '', 'added-desc');
+    expect(api.seriesWindow).toHaveBeenCalledWith('', 0, '', '', 'added-desc');
     expect(container.querySelector('[aria-label="Movies · Browse all in Movies"]')?.querySelectorAll('.poster-card')).toHaveLength(12);
     expect(details).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Continue Watching');
     expect(container.textContent).toContain('Show · S01E01 · Pilot');
   });
   it('keeps saved resume rows and a remote-reachable retry when the provider fails', async () => {
-    vi.mocked(api.vod).mockRejectedValue(new Error('Offline'));
+    vi.mocked(api.movieWindow).mockRejectedValue(new Error('Offline'));
     await mount(home());
     expect(container.textContent).toContain('Some library rows could not be loaded.');
     act(() => { focus.focus('home:live'); focus.move('down'); focus.move('up'); });
     expect(focus.focused).toBe('home:retry');
     act(() => focus.select()); await settle();
-    expect(api.vod).toHaveBeenCalledTimes(2);
+    expect(api.movieWindow).toHaveBeenCalledTimes(2);
     expect(container.querySelectorAll('.resume-card')).toHaveLength(2);
   });
   it('renders saved progress while catalog requests are still pending', async () => {
-    vi.mocked(api.vod).mockImplementation(() => new Promise(() => undefined));
-    vi.mocked(api.series).mockImplementation(() => new Promise(() => undefined));
+    vi.mocked(api.movieWindow).mockImplementation(() => new Promise(() => undefined));
+    vi.mocked(api.seriesWindow).mockImplementation(() => new Promise(() => undefined));
     await mount(home());
     expect(container.querySelectorAll('.resume-card')).toHaveLength(2);
     act(() => { focus.focus('home:live'); focus.move('down'); });

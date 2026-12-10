@@ -2,6 +2,9 @@
 <link rel="stylesheet" href="/src/styles.css"><div id="app" class="app-shell"></div>
 <script type="module">
 import { h, render } from 'preact';
+import { loadLanguage } from '/src/i18n/index.ts';
+// Dictionaries are lazy chunks in production; load the fixture language before the first render.
+await loadLanguage('en');
 import { Home } from '/src/screens/Home.tsx';
 import { Settings } from '/src/screens/Settings.tsx';
 import { api } from '/src/api/client.ts';
@@ -9,7 +12,7 @@ import { useFocusManager } from '/src/navigation/FocusContext.tsx';
 import { listenToRemote } from '/src/platform/remote.ts';
 const root = document.getElementById('app');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const config = { homePreferences: null, homeProviderKey: 'fixture', language: 'en', languageConfigured: true, configured: true, xtreamBaseUrl:'https://fixture.invalid',xtreamUsername:'fixture',xtreamPassword:'',xmltvUrl:'',epgRefreshHours:6,preferredLiveFormat:'auto',autoplayLive:false,rememberLastChannel:true,demoMode:false };
+const config = { homePreferences: null, homeProviderKey: 'fixture', language: 'en', languageConfigured: true, configured: true, xtreamBaseUrl:'https://fixture.invalid',xtreamUsername:'fixture',xtreamPassword:'',xmltvUrl:'',epgRefreshHours:6,preferredLiveFormat:'auto',autoplayLive:false,rememberLastChannel:true };
 const noop = () => {};
 const check=(value,message)=>{if(!value) throw new Error(message);};
 let focus, action;
@@ -19,7 +22,7 @@ async function run() {
   api.config = async () => { requests++; return { ...config }; };
   api.history = api.favorites = async () => { requests++; return []; };
   const items = Array.from({length:12}, (_,i) => ({id:String(i),name:`Item ${i}`,categoryId:'cat'}));
-  api.vod = api.series = async () => { requests++; return {items,total:43567,offset:0,limit:12}; };
+  api.movieWindow = api.seriesWindow = async () => { requests++; return {items,total:43567,offset:0,limit:120}; };
   for (let i=0;i<7;i++) {
     requests=0; const start=performance.now();
     render(h(Home,{configuration:{homePreferences:config.homePreferences,homeProviderKey:config.homeProviderKey},open:noop,movie:noop,series:noop,resume:noop,favorite:noop}),root);

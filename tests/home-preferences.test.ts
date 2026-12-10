@@ -10,7 +10,7 @@ import { MovieIndex } from '../server/xtream/movieIndex';
 let directory: string;
 beforeEach(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'vidaa-home-preferences-')); vi.resetModules(); vi.stubEnv('DATA_DIR', directory);
-  for (const name of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD', 'DEMO_MODE']) vi.stubEnv(name, '');
+  for (const name of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD']) vi.stubEnv(name, '');
 });
 afterEach(async () => { vi.unstubAllEnvs(); vi.resetModules(); await rm(directory, { recursive: true, force: true }); });
 
@@ -62,11 +62,11 @@ it('persists through restart and provider switches, rejects stale writes, and re
   expect(config.getConfig()).not.toHaveProperty('homePreferencesByProvider');
 });
 
-it('separates content types, accounts, providers, and demo mode while ignoring password rotation', async () => {
+it('separates content types, accounts and providers while ignoring password rotation', async () => {
   const config = await import('../server/config'); await config.initConfig(); const base = config.getConfig();
   const first = homeProviderKey({ ...base, xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'a' });
   expect(homeProviderKey({ ...base, xtreamBaseUrl: 'https://fixture.invalid/', xtreamUsername: 'a', xtreamPassword: 'new' })).toBe(first);
-  for (const update of [{ xtreamUsername: 'b' }, { xtreamBaseUrl: 'https://another.invalid' }, { demoMode: true }]) expect(homeProviderKey({ ...base, xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'a', ...update })).not.toBe(first);
+  for (const update of [{ xtreamUsername: 'b' }, { xtreamBaseUrl: 'https://another.invalid' }]) expect(homeProviderKey({ ...base, xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'a', ...update })).not.toBe(first);
 });
 
 it('rejects a queued Home write if a provider change reaches the atomic writer first', async () => {

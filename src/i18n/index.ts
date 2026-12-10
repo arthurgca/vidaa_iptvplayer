@@ -1,10 +1,24 @@
-import { en, type Dictionary, type TranslationKey } from './en';
-import { pt } from './pt';
+import type { Dictionary, TranslationKey } from './en';
 
 export type Language = 'en' | 'pt';
 export type { TranslationKey };
 
-const dictionaries: Record<Language, Dictionary> = { en, pt };
+/**
+ * Dictionaries are separate chunks: the TV downloads only the language on screen (the other loads
+ * on demand when someone switches), which keeps both word lists out of the startup bundle.
+ */
+const dictionaries: Partial<Record<Language, Dictionary>> = {};
+const loaders: Record<Language, () => Promise<Dictionary>> = {
+  en: () => import('./en').then(module => module.en),
+  pt: () => import('./pt').then(module => module.pt)
+};
+const pending: Partial<Record<Language, Promise<void>>> = {};
+export const languageLoaded = (language: Language) => Boolean(dictionaries[language]);
+export function loadLanguage(language: Language): Promise<void> {
+  if (dictionaries[language]) return Promise.resolve();
+  return pending[language] ??= loaders[language]().then(dictionary => { dictionaries[language] = dictionary; })
+    .catch(error => { delete pending[language]; throw error; });
+}
 
 /** Endonyms: a language is always listed in its own words, so it stays readable to the person looking for it. */
 export const LANGUAGES: { value: Language; label: string }[] = [
@@ -37,7 +51,7 @@ export type TranslateVars = Record<string, string | number>;
 
 /** Falls back to English for a key a translation has not caught up with, then to the key itself. */
 export function translate(language: Language, key: TranslationKey, vars?: TranslateVars): string {
-  const template = dictionaries[language]?.[key] ?? en[key] ?? key;
+  const template = dictionaries[language]?.[key] ?? dictionaries.en?.[key] ?? key;
   if (!vars) return template;
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in vars ? String(vars[name]) : match));
 }

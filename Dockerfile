@@ -16,4 +16,5 @@ RUN mkdir -p /data && chown -R node:node /app /data
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:8080/health || exit 1
-CMD ["node", "build-server/index.js"]
+# A small young generation: newer V8 sizes it from host RAM (up to 128 MB), far more than this server needs; see scripts/bench-scale.mjs.
+CMD ["node", "--max-semi-space-size=4", "build-server/index.js"]

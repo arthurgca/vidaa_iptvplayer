@@ -19,9 +19,8 @@ export function HomeSettings({ value, change, locked, busy }: {
   const preferences = value ?? defaultHomePreferences();
   const [kind, setKind] = useState<Kind>('movies'); const [order, setOrder] = useState(false); const [page, setPage] = useState(0);
   const pendingFocus = useRef<string>();
-  const movies = useAsync(() => locked ? Promise.resolve([]) : api.vodCategories(), [locked]);
-  const series = useAsync(() => locked ? Promise.resolve([]) : api.seriesCategories(), [locked]);
-  const source = kind === 'movies' ? movies : series;
+  // Only the visible tab's categories load; both lists are shared five-minute client caches.
+  const source = useAsync<Category[]>(() => locked ? Promise.resolve([]) : kind === 'movies' ? api.vodCategories() : api.seriesCategories(), [locked, kind]);
   const field = kind === 'movies' ? 'movieCategoryIds' : 'seriesCategoryIds';
   const selected = preferences[field];
   const available = useMemo(() => new Map((source.data || []).map(category => [category.id, category])), [source.data]);

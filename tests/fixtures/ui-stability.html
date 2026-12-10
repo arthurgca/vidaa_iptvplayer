@@ -4,6 +4,9 @@
 <div id="app" class="app-shell"></div>
 <script type="module">
 import { h, render } from 'preact';
+import { loadLanguage } from '/src/i18n/index.ts';
+// Dictionaries are lazy chunks in production; load the fixture language before the first render.
+await loadLanguage('en');
 import { useState } from 'preact/hooks';
 import { api } from '/src/api/client.ts';
 import { MediaCatalog } from '/src/screens/MediaCatalog.tsx';
@@ -98,7 +101,7 @@ async function run() {
     render(null, root);
     await wait(0);
   }
-  const config = { xtreamBaseUrl: 'https://provider.invalid:8080/custom', xtreamUsername: 'fixture', xtreamPassword: '', passwordConfigured: true, xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, demoMode: false, language: 'en', languageConfigured: true, configured: true };
+  const config = { xtreamBaseUrl: 'https://provider.invalid:8080/custom', xtreamUsername: 'fixture', xtreamPassword: '', passwordConfigured: true, xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, language: 'en', languageConfigured: true, configured: true };
   let resolveStatus, action;
   api.config = async () => ({ ...config });
   api.status = () => new Promise(resolve => { resolveStatus = resolve; });

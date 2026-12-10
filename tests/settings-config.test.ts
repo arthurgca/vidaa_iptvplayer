@@ -7,7 +7,7 @@ let directory: string;
 beforeEach(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'vidaa-settings-'));
   vi.resetModules(); vi.stubEnv('DATA_DIR', directory);
-  for (const name of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD', 'XMLTV_URL', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'DEMO_MODE', 'LANGUAGE']) delete process.env[name];
+  for (const name of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD', 'XMLTV_URL', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'LANGUAGE']) delete process.env[name];
 });
 afterEach(async () => { vi.unstubAllEnvs(); vi.resetModules(); await rm(directory, { recursive: true, force: true }); });
 

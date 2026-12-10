@@ -7,11 +7,11 @@ import { homeProviderKey, validateHomePreferences } from './homePreferences.js';
 export function configUpdate(body: unknown): Partial<AppConfig> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid configuration.');
   const result: Record<string, unknown> = {};
-  const fields = ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'epgRefreshHours', 'preferredLiveFormat', 'autoplayLive', 'rememberLastChannel', 'demoMode', 'language'] as const;
+  const fields = ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'epgRefreshHours', 'preferredLiveFormat', 'autoplayLive', 'rememberLastChannel', 'language'] as const;
   for (const key of fields) {
     if (managedSettings().includes(key) || !(key in body)) continue;
     const value = (body as Record<string, unknown>)[key];
-    if (['autoplayLive', 'rememberLastChannel', 'demoMode'].includes(key)) {
+    if (key === 'autoplayLive' || key === 'rememberLastChannel') {
       if (typeof value !== 'boolean') throw new Error('Invalid preference.');
     } else if (key === 'epgRefreshHours') {
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) throw new Error('EPG interval must be a positive number.');

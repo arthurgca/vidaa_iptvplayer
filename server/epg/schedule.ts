@@ -1,10 +1,16 @@
 import type { Program } from '../types.js';
 
+const PLACEHOLDER = /^(no programmes?|no programs?|no programme information|sem programa[cç][aã]o)[.!]?$/i;
+
 export function scheduleWindow(programs: Program[], start: number, end: number) {
   const seen = new Set<string>();
   return programs.filter((program) => {
-    const key = JSON.stringify([program.channelId, program.start, program.end, program.title]);
-    if (!program.title.trim() || /^(no programmes?|no programs?|no programme information|sem programa[cç][aã]o)[.!]?$/i.test(program.title.trim()) || !Number.isFinite(program.start) || !Number.isFinite(program.end) || program.end <= program.start || program.end <= start || program.start >= end || seen.has(key)) return false;
+    // Cheap range checks first: a channel's retained day is mostly outside a three-hour guide page.
+    if (!Number.isFinite(program.start) || !Number.isFinite(program.end) || program.end <= program.start || program.end <= start || program.start >= end) return false;
+    const title = program.title.trim();
+    if (!title || PLACEHOLDER.test(title)) return false;
+    const key = `${program.channelId}\u0000${program.start}\u0000${program.end}\u0000${program.title}`;
+    if (seen.has(key)) return false;
     seen.add(key); return true;
   }).sort((a, b) => a.start - b.start || a.end - b.end);
 }

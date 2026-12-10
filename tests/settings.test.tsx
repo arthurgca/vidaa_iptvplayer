@@ -9,7 +9,7 @@ import { listenToRemote, type RemoteAction } from '../src/platform/remote';
 import type { FocusManager } from '../src/navigation/FocusManager';
 import type { AppConfig } from '../src/types';
 
-const initial: AppConfig = { xtreamBaseUrl: 'https://provider.invalid/path:8080', xtreamUsername: 'user', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, demoMode: false, language: 'en', passwordConfigured: true, languageConfigured: true, configured: true };
+const initial: AppConfig = { xtreamBaseUrl: 'https://provider.invalid/path:8080', xtreamUsername: 'user', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, language: 'en', passwordConfigured: true, languageConfigured: true, configured: true };
 let root: HTMLDivElement, focus: FocusManager, handler: ((action: RemoteAction) => boolean) | null;
 let stop: () => void;
 const leave = vi.fn(), saved = vi.fn(), cleared = vi.fn(), language = vi.fn();
@@ -21,7 +21,7 @@ const type = async (name: string, value: string) => { const input = root.querySe
 beforeEach(() => {
   root = document.createElement('div'); document.body.append(root);
   vi.spyOn(api, 'config').mockResolvedValue({ ...initial });
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: false, language: 'en', languageConfigured: true, autoplayLive: false });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
   stop = listenToRemote(action => handler?.(action));
 });
 afterEach(() => { act(() => render(null, root)); root.remove(); stop(); vi.restoreAllMocks(); vi.clearAllMocks(); });
@@ -36,7 +36,7 @@ it('keeps input identity, cursor and focus during edits, delayed status and Back
     await type('xtreamBaseUrl', value);
     expect(root.querySelector('input')).toBe(input); expect(document.activeElement).toBe(input); expect(input.selectionStart).toBe(value.length);
   }
-  act(() => resolve({ version: '9', configured: true, demoMode: false, language: 'en', languageConfigured: true, autoplayLive: false })); await settle();
+  act(() => resolve({ version: '9', configured: true, language: 'en', languageConfigured: true, autoplayLive: false })); await settle();
   await press('Backspace'); expect(document.activeElement).toBe(input); expect(blur).not.toHaveBeenCalled();
   await press('Escape'); expect(focus.focused).toBe('settings:xtreamBaseUrl'); expect(document.activeElement).not.toBe(input);
   await select('tab:playback'); await select('tab:provider');

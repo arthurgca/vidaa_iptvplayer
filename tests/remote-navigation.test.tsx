@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../src/App';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App, preloadScreens } from '../src/App';
+
+// Settings and the Guide are lazy route chunks; load them up front so navigation renders synchronously.
+beforeAll(() => preloadScreens());
 import { api } from '../src/api/client';
 import { useFocusManager } from '../src/navigation/FocusContext';
 import type { FocusManager } from '../src/navigation/FocusManager';
@@ -20,7 +23,7 @@ async function openHome(index: number) {
 
 beforeEach(() => {
   container = document.createElement('div'); document.body.append(container);
-  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, demoMode: true, language: 'en', languageConfigured: true, autoplayLive: false });
+  vi.spyOn(api, 'status').mockResolvedValue({ version: '1.2.2', configured: true, language: 'en', languageConfigured: true, autoplayLive: false });
   vi.spyOn(api, 'favorites').mockResolvedValue([]);
   vi.spyOn(api, 'history').mockResolvedValue([]);
 });
@@ -56,7 +59,7 @@ describe('remote page jumps in long screens', () => {
   });
 
   it('moves through Settings without activating inputs or toggles', async () => {
-    vi.spyOn(api, 'config').mockResolvedValue({ xtreamBaseUrl: '', xtreamUsername: '', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, demoMode: true, language: 'en', passwordConfigured: false, languageConfigured: true, configured: true });
+    vi.spyOn(api, 'config').mockResolvedValue({ xtreamBaseUrl: '', xtreamUsername: '', xtreamPassword: '', xmltvUrl: '', epgRefreshHours: 6, preferredLiveFormat: 'auto', autoplayLive: false, rememberLastChannel: true, language: 'en', passwordConfigured: false, languageConfigured: true, configured: true });
     const save = vi.spyOn(api, 'saveConfig');
     await openHome(5);
     act(() => { focus.focus('settings:tab:general'); });

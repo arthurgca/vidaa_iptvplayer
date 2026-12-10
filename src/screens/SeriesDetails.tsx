@@ -6,6 +6,7 @@ import { useSeriesInfo } from '../hooks/useSeriesInfo';
 import { useTranslate } from '../i18n/I18nContext';
 import { Focusable, useFocusManager } from '../navigation/FocusContext';
 import { restoreBrowseScroll, type ScrollPosition } from '../navigation/scroll';
+import { EPISODE_WINDOW, focusWindow } from '../navigation/focusWindow';
 import { formatPlaybackTime } from '../player/Player';
 import { isWatched, orderedEpisodes, resumePosition } from '../player/history';
 import { groupEpisodes, type LogicalEpisode } from '../player/episodeGroups';
@@ -48,6 +49,7 @@ export function SeriesDetails({ seed, context, saveContext, restoreFocus, scroll
   const t = useTranslate(), focus = useFocusManager();
   const detail = useSeriesInfo(seed.id), history = useAsync(api.history, [seed.id]);
   const [selectedSeason, setSelectedSeason] = useState<string>();
+  const [focusedEpisode, setFocusedEpisode] = useState<string>();
   const remembered = useRef<Record<string, string>>({});
   const restored = useRef(false);
   const launching = useRef(false);
@@ -87,6 +89,9 @@ export function SeriesDetails({ seed, context, saveContext, restoreFocus, scroll
   const rememberedId = activeSeason ? remembered.current[activeSeason.id] || context?.episodeId : undefined;
   const entryEpisode = episodes.find(episode => matches(episode, rememberedId)) || episodes[0];
   const episodeEntry = entryEpisode ? episodeKey(entryEpisode.id) : activeKey;
+  // Only rows around the remote's position are mounted (a season can list hundreds of episodes).
+  const centreId = [focusedEpisode, restoredEpisode?.id, entryEpisode?.id].find(id => id && episodes.some(episode => episode.id === id));
+  const [episodesFrom, episodesTo] = focusWindow(Math.max(0, episodes.findIndex(episode => episode.id === centreId)), episodes.length, EPISODE_WINDOW);
   const start = (episode: Episode, restart = false) => {
     if (launching.current) return;
     launching.current = true;
@@ -114,7 +119,7 @@ export function SeriesDetails({ seed, context, saveContext, restoreFocus, scroll
     return true;
   };
   const remember = (episode: LogicalEpisode) => {
-    remembered.current[seasonOf(episode)] = episode.id;
+    remembered.current[seasonOf(episode)] = episode.id; setFocusedEpisode(episode.id);
     saveContext?.({ seasonId: seasonOf(episode), episodeId: episode.id });
   };
   useEffect(() => {
@@ -155,7 +160,8 @@ export function SeriesDetails({ seed, context, saveContext, restoreFocus, scroll
         <div className="episode-list" data-scroll-key="series:episodes" role="region" aria-label={seasonLabel(activeSeason)}>
           <h2>{seasonLabel(activeSeason)} <small>{t('series.episodeCount', { count: episodes.length })}</small></h2>
           {!episodes.length && <p className="series-empty" role="status">{t('series.emptySeason')}</p>}
-          {episodes.map((episode, index) => {
+          {episodes.slice(episodesFrom, episodesTo).map((episode, offset) => {
+            const index = episodesFrom + offset;
             const row = lastVariant(episode), resume = resumePosition(row), watched = isWatched(row);
             const up = index ? episodeKey(episodes[index - 1]!.id) : continuation ? 'details:continue' : 'series-detail:back';
             const down = episodeKey(episodes[Math.min(index + 1, episodes.length - 1)]!.id);

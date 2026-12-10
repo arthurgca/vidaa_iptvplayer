@@ -9,6 +9,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { CatalogQuery } from '../catalogQuery';
 import { useTranslate } from '../i18n/I18nContext';
 import { Focusable, useSectionNavigation, useFocusManager } from '../navigation/FocusContext';
+import { focusWindow } from '../navigation/focusWindow';
 import type { ScrollPosition } from '../navigation/scroll';
 import { remoteAction, type RemoteAction } from '../platform/remote';
 import type { Channel, EpgNow, Favorite, Program } from '../types';
@@ -37,7 +38,7 @@ function ChannelRow({ channel, index, number, rowHeight, selected, tuned, favori
   }, [channel.id, index, focus]);
   return <button ref={element} type="button" tabIndex={-1} data-channel-id={channel.id} aria-label={`${number} ${channel.name}`} aria-current={selected ? 'true' : undefined}
     className={`focusable channel-row${selected ? ' selected-row' : ''}`} style={{ top: index * rowHeight + 8, height: rowHeight - 8 }}
-    onFocus={highlight} onClick={() => { focus.focus(keyFor(channel.id)); play(); }}>
+    onFocus={highlight} onClick={() => { focus.focus(keyFor(channel.id), false); play(); }}>
     <span className="channel-number">{number}</span><Image src={channel.logo} alt={channel.name} className="channel-logo" />
     <span className="channel-copy"><strong>{channel.name}</strong></span>
     {favorite && <span className="channel-star" aria-label={t('favorite.short')}>★</span>}
@@ -91,7 +92,8 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
     nextTop = Math.max(0, Math.min(nextTop, Math.max(0, rows.length * geometry.row + 16 - geometry.height)));
     pendingFocus.current = takeFocus; revision.current++; setTop(nextTop);
     if (element) element.scrollTop = nextTop;
-    if (takeFocus && focus.focus(keyFor(rows[i]!.id))) pendingFocus.current = false;
+    // The list positions itself (virtualized scrollTop above); a focus reveal would fight that scroll.
+    if (takeFocus && focus.focus(keyFor(rows[i]!.id), false)) pendingFocus.current = false;
   };
   useLayoutEffect(() => {
     const measure = () => {
@@ -136,7 +138,7 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
     void Promise.resolve().then(() => {
       if (!alive.current || version !== revision.current || !pendingFocus.current || editingSearch()) return;
       const channel = rows[cursor.current];
-      if (channel && focus.focus(keyFor(channel.id))) pendingFocus.current = false;
+      if (channel && focus.focus(keyFor(channel.id), false)) pendingFocus.current = false;
     });
   });
   useEffect(() => { if (rows.length) reveal(cursor.current, focus.focused.startsWith('live:channel:')); }, [geometry.row, geometry.height]);
@@ -187,6 +189,10 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
     const timer = window.setTimeout(() => focus.focus(`live:selector:${panelCursor.current}`) || focus.focus('live:selector:0'), 0);
     return () => { clearTimeout(timer); focus.setScope('root'); };
   }, [panel, categories.loading, categories.error]);
+  const selectorKey = (value: number) => value < 0 ? 'live:selector:close' : categories.error && value === 1 ? 'live:selector:retry' : `live:selector:${value}`;
+  // A page jump can land outside the mounted window: focus it once the window has moved there.
+  useLayoutEffect(() => { if (panel && focus.focused.startsWith('live:selector:') && focus.focused !== selectorKey(panelIndex)) focus.focus(selectorKey(panelIndex)); }, [panelIndex]);
+  const [optionsFrom, optionsTo] = focusWindow(Math.max(0, panelIndex - 1), categories.data?.length || 0);
   const sectionNavigation = useSectionNavigation([CATEGORIES, SEARCH, GUIDE], `${query.category}:${query.search}`);
   const handle = (action: RemoteAction) => {
     if (panel) {
@@ -196,7 +202,7 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
         const options = document.querySelector<HTMLElement>('.live-category-options');
         const step = action.startsWith('CHANNEL_') ? Math.max(1, Math.floor((options?.clientHeight || 400) / (geometry.row * .8))) : 1;
         const value = Math.max(-1, Math.min((categories.data?.length || 0) + (categories.error ? 1 : 0), panelCursor.current + (action === 'NAV_UP' || action === 'CHANNEL_UP' ? -step : step)));
-        panelCursor.current = value; setPanelIndex(value); focus.focus(value < 0 ? 'live:selector:close' : categories.error && value === 1 ? 'live:selector:retry' : `live:selector:${value}`);
+        panelCursor.current = value; setPanelIndex(value); focus.focus(selectorKey(value));
       }
       return true;
     }
@@ -247,7 +253,7 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
     <header className="section-header"><div><span className="eyebrow">{t('live.eyebrow')}</span><h1>{t('live.title')}</h1></div>
       <Focusable focusKey={CATEGORIES} group="live-header" index={0} neighbors={{ right: SEARCH, down: searchReturn }} onSelect={showPanel} className="live-category-control" title={categoryName}><small>{t('common.categories')}</small><strong>{categoryName}</strong><span aria-hidden="true"><ChevronDownIcon /></span></Focusable>
       <SearchField focusKey={SEARCH} value={query.search} input={value => setQuery({ ...queryRef.current, search: value, offset: 0 })} placeholder={t('live.search')} neighbors={{ left: CATEGORIES, right: GUIDE, down: searchReturn }} />
-      <Focusable focusKey={GUIDE} group="live-header" index={2} neighbors={{ left: SEARCH, down: searchReturn }} onSelect={() => { if (selected) focus.focus(keyFor(selected.id)); guide(); }} className="secondary-button">{t('guide.title')}</Focusable>
+      <Focusable focusKey={GUIDE} group="live-header" index={2} neighbors={{ left: SEARCH, down: searchReturn }} onSelect={() => { if (selected) focus.focus(keyFor(selected.id), false); guide(); }} className="secondary-button">{t('guide.title')}</Focusable>
     </header>
     <div className="live-layout">
       <section className="channel-panel"><div className="list-heading"><h2>{t('live.channelCount', { count: rows.length })}</h2><span><RemoteHint id="live.okToWatch" /></span></div>
@@ -271,7 +277,7 @@ export function LiveTV({ query, setQuery, restoreFocus, scroll, lastTuned, play,
       <header><h2>{t('common.categories')}</h2><Focusable focusKey="live:selector:close" group="live-selector" index={-1} onFocus={() => { panelCursor.current = -1; setPanelIndex(-1); }} onSelect={closePanel}>{t('live.close')}</Focusable></header>
       <div className="live-category-options">
         <Focusable focusKey="live:selector:0" group="live-selector" index={0} onFocus={() => { panelCursor.current = 0; setPanelIndex(0); }} onSelect={() => changeCategory('')} className={!query.category ? 'selected-category' : ''}>{t('live.allChannels')}</Focusable>
-        {categories.loading ? <Spinner /> : categories.error ? <div className="state-panel"><p>{t('live.categoriesError')}</p><Focusable focusKey="live:selector:retry" group="live-selector" index={1} onSelect={categories.retry}>{t('common.retry')}</Focusable></div> : categories.data?.map((item, i) => <Focusable key={item.id} focusKey={`live:selector:${i + 1}`} group="live-selector" index={i + 1} title={item.name} onFocus={() => { panelCursor.current = i + 1; setPanelIndex(i + 1); }} onSelect={() => changeCategory(item.id)} className={query.category === item.id ? 'selected-category' : ''}>{item.name}</Focusable>)}
+        {categories.loading ? <Spinner /> : categories.error ? <div className="state-panel"><p>{t('live.categoriesError')}</p><Focusable focusKey="live:selector:retry" group="live-selector" index={1} onSelect={categories.retry}>{t('common.retry')}</Focusable></div> : categories.data?.slice(optionsFrom, optionsTo).map((item, j) => { const i = optionsFrom + j; return <Focusable key={item.id} focusKey={`live:selector:${i + 1}`} group="live-selector" index={i + 1} title={item.name} onFocus={() => { panelCursor.current = i + 1; setPanelIndex(i + 1); }} onSelect={() => changeCategory(item.id)} className={query.category === item.id ? 'selected-category' : ''}>{item.name}</Focusable>; })}
       </div><small className="muted"><RemoteHint id="live.categoryHint" /> · {Math.max(1, panelIndex + 1)} / {(categories.data?.length || 0) + 1}</small>
     </section></div>}
   </main>;

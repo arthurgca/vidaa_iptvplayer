@@ -22,7 +22,6 @@ function Harness() {
 beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); play.mockClear();
   vi.spyOn(api, 'liveCategories').mockResolvedValue([{ id: 'news', name: 'News' }]);
-  vi.spyOn(api, 'channels').mockResolvedValue({ items: channels, total: 3, offset: 0, limit: 20 });
   vi.spyOn(api, 'liveCatalog').mockResolvedValue(channels);
   vi.spyOn(api, 'favorites').mockResolvedValue([{ type: 'live', id: '0', item: channels[0]!, addedAt: 1 }]);
   vi.spyOn(api, 'epg').mockResolvedValue({ progress: 0 });

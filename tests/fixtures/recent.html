@@ -2,6 +2,9 @@
 <link rel="stylesheet" href="/src/styles.css"><div id="app" class="app-shell with-hint"></div>
 <script type="module">
 import { h, render } from 'preact';
+import { loadLanguage } from '/src/i18n/index.ts';
+// Dictionaries are lazy chunks in production; load the fixture language before the first render.
+await loadLanguage('en');
 import { api } from '/src/api/client.ts';
 import { Recent } from '/src/screens/Recent.tsx';
 import { useFocusManager } from '/src/navigation/FocusContext.tsx';

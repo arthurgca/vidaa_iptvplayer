@@ -39,7 +39,7 @@ beforeAll(async () => {
   providerUrl = `http://127.0.0.1:${await listen(provider)}`;
   const reservation = createServer(); const port = await listen(reservation); await close(reservation); base = `http://127.0.0.1:${port}`;
   env = { ...process.env, DATA_DIR: directory, PORT: String(port), NODE_ENV: 'test' };
-  for (const key of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD', 'XMLTV_URL', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'DEMO_MODE', 'LANGUAGE']) delete env[key];
+  for (const key of ['XTREAM_BASE_URL', 'XTREAM_USERNAME', 'XTREAM_PASSWORD', 'XMLTV_URL', 'EPG_REFRESH_HOURS', 'PREFERRED_LIVE_FORMAT', 'AUTOPLAY_LIVE', 'REMEMBER_LAST_CHANNEL', 'LANGUAGE']) delete env[key];
   await start();
 }, 15000);
 afterAll(async () => { await stop(); if (provider) await close(provider); if (directory) await rm(directory, { recursive: true, force: true }); });
@@ -47,8 +47,9 @@ afterAll(async () => { await stop(); if (provider) await close(provider); if (di
 it('connects Home to persisted settings, refresh/restart/provider changes and existing shared catalog caching', async () => {
   let config = (await request('config', 'PUT', { xtreamBaseUrl: providerUrl, xtreamUsername: 'A', xtreamPassword: 'secret', autoplayLive: false })).value;
   expect(config.homePreferences).toBeNull();
-  // Original renderer path stays in provider order and retains its 12-item bound.
-  expect((await request('xtream/vod?limit=12')).value.items.map((item: { id: string }) => item.id)).toEqual(['a', 'b']);
+  // The default Home preview reads the indexed catalog window; the legacy unindexed route is gone.
+  expect((await request('xtream/vod/catalog?sort=added-desc')).value.items.map((item: { id: string }) => item.id)).toEqual(['a', 'b']);
+  expect((await request('xtream/vod?limit=12')).status).toBe(404);
   expect(received.filter(value => value === 'get_vod_streams')).toHaveLength(1);
   const preferences = { ...defaultHomePreferences(), movieCategoryIds: ['2', 'missing', '1', 'empty'], seriesCategoryIds: ['1'], sectionVisibility: { favorites: false, continueWatching: false } };
   config = (await request('config', 'PUT', { homePreferences: preferences, homeProviderKey: config.homeProviderKey })).value;

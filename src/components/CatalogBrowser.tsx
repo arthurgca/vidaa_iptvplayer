@@ -8,6 +8,7 @@ import { useAsync } from '../hooks/useAsync';
 import type { CatalogQuery } from '../catalogQuery';
 import { useTranslate } from '../i18n/I18nContext';
 import { Focusable, useSectionNavigation, useFocusManager } from '../navigation/FocusContext';
+import { focusWindow } from '../navigation/focusWindow';
 import type { ScrollPosition } from '../navigation/scroll';
 import { remoteAction, type RemoteAction } from '../platform/remote';
 import type { MovieSort, Page, VodItem } from '../types';
@@ -30,20 +31,22 @@ function visibleWindow(index: number, total: number, row: number, height: number
     end: Math.min(total, (Math.ceil((top + height) / row) + 1) * COLUMNS) };
 }
 
-function MovieTile({ kind, item, index, rowHeight, choose, highlight }: { kind: 'movies' | 'series'; item: VodItem; index: number; rowHeight: number; choose: () => void; highlight: () => void }) {
+function MovieTile({ kind, item, index, rowHeight, choose, highlight, inert }: { kind: 'movies' | 'series'; item: VodItem; index: number; rowHeight: number; choose: () => void; highlight: () => void; inert: boolean }) {
   const keyFor = (id: string) => `${kind}:item:${encodeURIComponent(id)}`;
   const focus = useFocusManager(); const ref = useRef<HTMLButtonElement>(null);
   const select = useRef(choose); select.current = choose;
   useLayoutEffect(() => {
+    // Behind an open picker the grid is aria-hidden and unreachable: it holds no focus targets then.
+    if (inert) return;
     const element = ref.current!;
     focus.register({ key: keyFor(item.id), group: 'movies-grid', index, columns: COLUMNS, orientation: 'grid', autoFocus: false, element, onSelect: () => select.current() });
     return () => focus.unregister(keyFor(item.id), element);
-  }, [item.id, index, focus]);
+  }, [item.id, index, focus, inert]);
   const year = /^(\d{4})(?:-|$)/.exec(item.year || '')?.[1];
   const rating = Number(item.rating); const meta = [year, rating > 0 && rating <= 10 ? `★ ${rating}` : undefined].filter(Boolean).join(' · ');
   return <button ref={ref} type="button" tabIndex={-1} className="focusable poster-card movie-card" data-movie-index={index} title={item.name}
     style={{ position: 'absolute', top: Math.floor(index / COLUMNS) * rowHeight + 12, left: `calc(${index % COLUMNS} * (100% + var(--movie-gap)) / ${COLUMNS})` }}
-    onFocus={highlight} onClick={() => { focus.focus(keyFor(item.id)); choose(); }}>
+    onFocus={highlight} onClick={() => { focus.focus(keyFor(item.id), false); choose(); }}>
     <Image src={item.poster} alt={item.name} className="movie-poster" /><strong>{item.name}</strong><small>{meta || '\u00a0'}</small>
   </button>;
 }
@@ -137,7 +140,7 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
       // A microtask lets all registrations finish without delaying remote navigation a frame.
       if (view.focus && pendingFocus.current && !editingSearch() && focus.focused !== SEARCH && !panel) {
         const request = sequence.current; const origin = focus.focused;
-        void Promise.resolve().then(() => { if (alive.current && request === sequence.current && !editingSearch() && focus.focused === origin) focus.focus(keyFor(item!.id)); });
+        void Promise.resolve().then(() => { if (alive.current && request === sequence.current && !editingSearch() && focus.focused === origin) focus.focus(keyFor(item!.id), false); });
       }
     }
     pendingFocus.current = false;
@@ -149,6 +152,10 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
     const timer = window.setTimeout(() => { focus.focus(`${kind}:selector:${panelCursor.current}`) || focus.focus(`${kind}:selector:close`); }, 50);
     return () => { clearTimeout(timer); focus.setScope('root'); };
   }, [panel, categories.loading, categories.error]);
+  const selectorKey = (index: number) => index < 0 ? `${kind}:selector:close` : panel === 'categories' && categories.error && index === 1 ? `${kind}:selector:retry` : `${kind}:selector:${index}`;
+  // A page jump can land outside the mounted window: focus it once the window has moved there.
+  useLayoutEffect(() => { if (panel && focus.focused.startsWith(`${kind}:selector:`) && focus.focused !== selectorKey(panelIndex)) focus.focus(selectorKey(panelIndex)); }, [panelIndex]);
+  const [optionsFrom, optionsTo] = focusWindow(Math.max(0, panelIndex - 1), panel === 'categories' ? categories.data?.length || 0 : 0);
   const closePanel = () => { focus.setScope('root'); setPanel(undefined); focus.focus(panel === 'sort' ? SORT : CATEGORIES); };
   const showPanel = () => {
     const index = (categories.data?.findIndex(item => item.id === query.category) ?? -1) + 1;
@@ -169,7 +176,8 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
     index = Math.max(0, Math.min(index, view.total - 1));
     if (index === cursor.current && !busy) {
       const page = view.pages.find(page => index >= page.offset && index < page.offset + page.items.length);
-      const item = page?.items[index - page.offset]; if (item) { focus.focus(keyFor(item.id)); return; }
+      // The grid scrolls itself to the row; a focus reveal would fight the virtualized scroll.
+      const item = page?.items[index - page.offset]; if (item) { focus.focus(keyFor(item.id), false); return; }
     }
     const range = visibleWindow(index, view.total, geometry.row, geometry.height, viewport.current?.scrollTop || 0);
     const covered = (offset: number) => view.pages.some(page => offset >= page.offset && offset < page.offset + page.items.length);
@@ -189,7 +197,7 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
         const step = action === 'NAV_UP' ? -1 : action === 'NAV_DOWN' ? 1 : action === 'CHANNEL_UP' ? -7 : action === 'CHANNEL_DOWN' ? 7 : 0;
         const last = panel === 'sort' ? SORTS.length - 1 : categories.error ? 1 : categories.data?.length || 0;
         const index = Math.max(-1, Math.min(panelIndex + step, last));
-        setPanelIndex(index); focus.focus(index < 0 ? `${kind}:selector:close` : panel === 'categories' && categories.error && index === 1 ? `${kind}:selector:retry` : `${kind}:selector:${index}`); return true;
+        setPanelIndex(index); focus.focus(selectorKey(index)); return true;
       }
       return true;
     }
@@ -252,7 +260,7 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
       <div className="movies-grid" ref={viewport} data-scroll-key={`${kind}:grid`} role="region" aria-label={t(`catalog.${kind}.title`)} aria-busy={loading}
         style={{ '--movie-row': `${geometry.row}px` }} onWheel={event => { event.preventDefault(); navigate(destination.current + Math.sign(event.deltaY) * COLUMNS); }}>
         <div className="movies-grid-content" style={{ height: currentView?.total ? Math.ceil(currentView.total / COLUMNS) * geometry.row + 24 : '100%' }}>
-          {visible.map(({ item, index }) => <MovieTile kind={kind} key={item.id} item={item} index={index} rowHeight={geometry.row} highlight={() => saveCursor(index, item)} choose={() => open(item)} />)}
+          {visible.map(({ item, index }) => <MovieTile kind={kind} key={item.id} item={item} index={index} rowHeight={geometry.row} highlight={() => saveCursor(index, item)} choose={() => open(item)} inert={Boolean(panel)} />)}
           {!currentView && !error && <div className="state-panel"><span className="spinner" /><p>{t(`catalog.${kind}.loading`)}</p></div>}
           {currentView?.total === 0 && !error && <div className="state-panel"><h2>{t(`catalog.${kind}.empty`)}</h2><p>{t('movies.emptyHint', { category: categoryName })}</p></div>}
         </div>
@@ -264,7 +272,7 @@ export function CatalogBrowser({ kind, query, setQuery, restoreFocus, scroll, op
       <div className="movies-category-options">
         {panel === 'sort' ? SORTS.map((value, i) => <Focusable hoverFocus={false} key={value} focusKey={`${kind}:selector:${i}`} group="movies-selector" index={i} onFocus={() => setPanelIndex(i)} onSelect={() => changeSort(value)} className={sort === value ? 'selected-category' : ''}>{sort === value ? '✓ ' : ''}{t(`movies.sort.${value}`)}</Focusable>) : <>
         <Focusable hoverFocus={false} focusKey={`${kind}:selector:0`} group="movies-selector" index={0} onSelect={() => changeCategory('')} onFocus={() => setPanelIndex(0)} className={!query.category ? 'selected-category' : ''}>{!query.category ? '✓ ' : ''}{t(`catalog.${kind}.all`)}</Focusable>
-        {categories.data?.map((category, i) => <Focusable hoverFocus={false} key={`${category.id}:${i}`} focusKey={`${kind}:selector:${i + 1}`} group="movies-selector" index={i + 1} onFocus={() => setPanelIndex(i + 1)} onSelect={() => changeCategory(category.id)} className={category.id === query.category ? 'selected-category' : ''}>{category.id === query.category ? '✓ ' : ''}{category.name}</Focusable>)}
+        {categories.data?.slice(optionsFrom, optionsTo).map((category, j) => { const i = optionsFrom + j; return <Focusable hoverFocus={false} key={`${category.id}:${i}`} focusKey={`${kind}:selector:${i + 1}`} group="movies-selector" index={i + 1} onFocus={() => setPanelIndex(i + 1)} onSelect={() => changeCategory(category.id)} className={category.id === query.category ? 'selected-category' : ''}>{category.id === query.category ? '✓ ' : ''}{category.name}</Focusable>; })}
         {categories.loading && <p>{t('common.loading')}</p>}
         {categories.error && <div className="error"><p>{t('movies.categoriesUnavailable')}</p><Focusable hoverFocus={false} focusKey={`${kind}:selector:retry`} group="movies-selector" index={1} onSelect={categories.retry}>{t('common.retry')}</Focusable></div>}
         </>}

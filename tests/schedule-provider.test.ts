@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { epgForChannel, scheduleForChannel } from '../server/epg/service';
 import { xtream } from '../server/xtream/client';
 
-vi.mock('../server/config', () => ({ dataDir: '.', getConfig: () => ({ demoMode: false }) }));
+vi.mock('../server/config', () => ({ dataDir: '.', getConfig: () => ({}) }));
 vi.mock('../server/xtream/client', () => ({ xtream: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
 

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import pkg from './package.json';
@@ -11,6 +12,7 @@ export default defineConfig({
     cssTarget: 'chrome69',
     sourcemap: false
   },
+  test: { setupFiles: ['tests/setup.ts'] },
   server: {
     port: 5173,
     proxy: { '/api': 'http://localhost:8080', '/health': 'http://localhost:8080' }

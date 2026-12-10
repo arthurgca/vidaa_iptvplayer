@@ -42,7 +42,8 @@ export function Home({ open, movie, series, resume, favorite, restoreFocus, scro
     const context = { provider, customized: ids !== null };
     if (!ready || ids?.length === 0) return { ...context, rows: [], failed: false };
     if (ids) return { ...context, ...await api.homeCatalog(kind, provider, ids) };
-    const page = await (kind === 'movies' ? api.vod : api.series)(undefined, 0, '', 12);
+    // Default preview reads the same indexed, cached window the catalog screen opens with.
+    const page = await (kind === 'movies' ? api.movieWindow : api.seriesWindow)('', 0, '', '', 'added-desc');
     return { ...context, rows: [{ id: kind, items: page.items.slice(0, 12) }], failed: false };
   };
   const movies = useAsync(previews('movies', preferences.movieCategoryIds), [ready, current?.homeProviderKey, JSON.stringify(preferences.movieCategoryIds)]);

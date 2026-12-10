@@ -14,8 +14,7 @@ import { Home } from './screens/Home';
 import { Favorites, Recent } from './screens/Library';
 import { LiveTV } from './screens/LiveTV';
 import { MediaCatalog } from './screens/MediaCatalog';
-import { Settings } from './screens/Settings';
-import { Guide } from './screens/Guide';
+import { lazyScreen } from './components/lazyScreen';
 import { resumePosition } from './player/history';
 import { captureBrowseScroll, type ScrollPosition } from './navigation/scroll';
 import { emptyCatalogQuery, type CatalogQuery } from './catalogQuery';
@@ -34,6 +33,10 @@ const SECTION_CONTROLS: Partial<Record<RouteName, string[]>> = {
   guide: ['guide:now', 'guide:earlier', 'guide:later', 'guide:search']
 };
 const PAGINATED_ROUTES: RouteName[] = ['movies', 'series', 'guide'];
+// Occasional destinations live in their own chunks and are fetched once the TV is idle after start-up.
+const Settings = lazyScreen(() => import('./screens/Settings').then(module => module.Settings));
+const Guide = lazyScreen(() => import('./screens/Guide').then(module => module.Guide));
+export const preloadScreens = () => Promise.all([Settings.preload(), Guide.preload()]);
 
 export function App() {
   // The TV's own language carries the UI until the backend answers with a preference someone actually chose.
@@ -68,6 +71,7 @@ function AppRouter({ language, setLanguage }: RouterProps) {
     return restoreTimer.current;
   };
   useEffect(() => () => clearTimeout(restoreTimer.current), []);
+  useEffect(() => { const timer = window.setTimeout(() => void preloadScreens().catch(() => undefined), 2500); return () => clearTimeout(timer); }, []);
   const push = (name: RouteName, data?: unknown, restoreFocus?: string) => { navigationRequest.current++; const scroll = captureBrowseScroll(); setRoutes((stack) => [...stack.slice(0,-1), { ...stack[stack.length-1]!, restoreFocus: focus.focused, scroll }, { name, data, restoreFocus }]); };
   const replaceHome = () => { navigationRequest.current++; setRoutes([{ name: 'home' }]); restoreSoon('home:live'); };
   const back = () => {
@@ -146,13 +150,14 @@ function AppRouter({ language, setLanguage }: RouterProps) {
     push('live', undefined, selection?.channel ? `live:channel:${selection.channel.id}` : undefined);
   };
   const openFavorite = (row: Favorite) => {
-    if (row.type === 'live') push('player', { type: 'live', id: row.id, item: row.item as Channel, channels: [row.item as Channel] } satisfies Playable);
+    // No channel list: the player hydrates the full live catalog so CH+/CH- and browsing work outside Live TV.
+    if (row.type === 'live') push('player', { type: 'live', id: row.id, item: row.item as Channel } satisfies Playable);
     else if (row.type === 'movie') push('movie-details', row.item);
     else push('series-details', row.item);
   };
   const openRecent = async (row: HistoryItem) => {
     const request = ++recentRequest.current; const origin = current;
-    if (row.type === 'live') push('player', { type: 'live', id: row.id, item: row.item as Channel, channels: [row.item as Channel] } satisfies Playable);
+    if (row.type === 'live') push('player', { type: 'live', id: row.id, item: row.item as Channel } satisfies Playable);
     else if (row.type === 'movie') playMovie(row.item as VodItem, resumePosition(row));
     else {
       const detail = row.series ? await api.seriesInfo(row.series.id).catch(() => undefined) : undefined;

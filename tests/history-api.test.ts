@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,14 +7,14 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { HistoryItem } from '../src/types';
 import { continuing } from '../src/screens/libraryRows';
 
-let child: ChildProcess; let directory: string; let base: string; let port: number;
+let child: ChildProcess; let directory: string; let base: string; let port: number; let provider: Server; let providerUrl: string;
 async function stop() {
   if (child && child.exitCode === null) {
     child.kill(); await new Promise<void>(resolve => { if (child.exitCode !== null) resolve(); else child.once('exit', () => resolve()); });
   }
 }
 async function start() {
-  child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, DATA_DIR: directory, PORT: String(port), NODE_ENV: 'test', DEMO_MODE: 'true' }, windowsHide: true, stdio: 'ignore' });
+  child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { env: { ...process.env, DATA_DIR: directory, PORT: String(port), NODE_ENV: 'test' }, windowsHide: true, stdio: 'ignore' });
   for (let i = 0; i < 80; i++) {
     try { if ((await fetch(`${base}/health`)).ok) return; } catch { /* waiting for isolated server */ }
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -27,15 +27,23 @@ async function request(endpoint: string, method = 'GET', body?: unknown) {
 }
 beforeAll(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'vidaa-history-api-'));
+  // A local Xtream fixture stands in for the provider: production code carries no sample catalog.
+  provider = createServer((req, res) => {
+    const action = new URL(req.url!, 'http://fixture').searchParams.get('action');
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(action === 'get_live_streams' ? [{ stream_id: 101, name: 'World News HD', category_id: 'news' }, { stream_id: 102, name: 'City 24', category_id: 'news' }] : []));
+  });
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
+  providerUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
   const reservation = createServer(); await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve));
   port = (reservation.address() as { port: number }).port;
   await new Promise<void>(resolve => reservation.close(() => resolve())); base = `http://127.0.0.1:${port}`;
   await start();
 }, 15000);
-afterAll(async () => { await stop(); if (directory) await rm(directory, { recursive: true, force: true }); });
+afterAll(async () => { await stop(); if (provider) await new Promise(resolve => provider.close(resolve)); if (directory) await rm(directory, { recursive: true, force: true }); });
 
 it('commits scoped history deletion through HTTP, protects unrelated settings, rejects old players and persists after a real server restart', async () => {
-  await request('config', 'PUT', { xtreamBaseUrl: 'https://fixture.invalid', xtreamUsername: 'fixture', xtreamPassword: 'secret', autoplayLive: false });
+  await request('config', 'PUT', { xtreamBaseUrl: providerUrl, xtreamUsername: 'fixture', xtreamPassword: 'secret', autoplayLive: false });
   const configuration = (await request('config')).value;
   await request('config', 'PUT', { homeProviderKey: configuration.homeProviderKey, homePreferences: { version: 1, movieCategoryIds: ['1'], seriesCategoryIds: ['2'], sectionVisibility: { continueWatching: true, favorites: true } } });
   const configBefore = await readFile(path.join(directory, 'config.json'), 'utf8');
