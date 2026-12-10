@@ -10,6 +10,6 @@ This project uses VIDAA's hosted HTML5 web-app model. The Docker URL is the app 
 
 Pressing Back on the app home calls `window.close()` as required by the VIDAA web-app guide. All other Back presses are consumed by the internal route/player stack.
 
-For a bundled/offline package, run `npm run build`, provide `dist/` to the VIDAA packaging tools supplied with your developer access, and configure the frontend API origin for your LAN server. The hosted model is recommended because it avoids mixed frontend versions and still keeps media playback direct from the TV.
+For a bundled/offline package, run `npm run build`, provide `dist/` to the VIDAA packaging tools supplied with your developer access, and configure the frontend API origin for your LAN server. The hosted model is recommended because it avoids mixed frontend versions and keeps playback going through the server, which hides the provider's address and credentials from the TV.
 
 See the root README for key codes, network constraints, and troubleshooting.

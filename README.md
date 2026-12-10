@@ -4,7 +4,7 @@
 
 A lightweight, self-hosted Xtream IPTV player for Hisense and Toshiba televisions running VIDAA OS. It provides Live TV with EPG, movies, series, favorites, playback history, and a simple 10-foot interface controlled entirely by a TV remote.
 
-There are no application accounts, cloud services, transcoders, Redis, or external databases. The TV plays provider media directly; Docker handles credentials, Xtream metadata, XMLTV parsing, caching, and the static UI.
+There are no application accounts, cloud services, transcoders, Redis, or external databases. One Docker container holds the provider credentials, reads Xtream metadata and XMLTV, serves the UI to the TV, and passes playback through unchanged, so the TV never sees the provider's address or account.
 
 > This project does not include IPTV service or credentials. Use only sources you are authorized to access.
 
@@ -16,9 +16,41 @@ There are no application accounts, cloud services, transcoders, Redis, or extern
 - **Personal library** — save and reorder favorites, revisit recently watched items, and resume unfinished titles.
 - **Customizable Home** — choose movie and series categories, show favorites and Continue Watching, and reorder sections.
 - **TV remote navigation** — visible focus, predictable Back behavior, and playback controls, with English and Brazilian Portuguese interfaces.
-- **Installs on the TV** — opened in a VIDAA TV's browser, the app offers to add itself to the TV's app list, with an on-screen log when the TV refuses.
+- **Installs on the TV** — opened in a VIDAA TV's browser, the app offers to add itself to the TV's app list.
 
-[Quick start](#quick-start-with-docker) · [Configuration](#configuration) · [Remote controls](#remote-controls) · [VIDAA installation](#vidaa-installation) · [Development](#development) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start-with-docker) · [Install on the TV](#install-on-the-tv) · [Configuration](#configuration) · [Using the app](#using-the-app) · [Troubleshooting](#troubleshooting) · [For developers](#for-developers)
+
+## Quick start with Docker
+
+```bash
+git clone https://github.com/arthurgca/vidaa_iptvplayer.git
+cd vidaa_iptvplayer
+cp .env.example .env
+# Edit .env with your Xtream provider, or leave it blank and use Settings.
+docker compose up -d
+```
+
+Open `http://SERVER-IP:8080`. Check the container with:
+
+```bash
+curl http://SERVER-IP:8080/health
+# {"status":"ok","version":"1.2.2"}
+```
+
+Configuration, EPG cache, favorites, and history persist in the `vidaa-iptv-data` Docker volume (mounted as `/data`). The fixed volume name keeps the data across Portainer Git-stack repulls and ordinary redeployments. One shared profile is intentional.
+
+## Install on the TV
+
+1. Make sure the TV and the server are on the same network, and give the server a fixed address (a DHCP reservation in your router). From another device, `http://SERVER-IP:8080/health` should answer.
+2. On the TV, open the browser and go to `http://SERVER-IP:8080`. Use the server's network address, not `localhost`: the TV saves this address with the app.
+3. On first use the app offers to add itself to the TV's app list. Choose **Install**.
+4. From then on, open **VIDAA IPTV** from the TV's Apps menu. On some models the new app appears only after the TV is switched fully off and on again.
+
+![The install offer shown on first use in the TV browser, with Install, Not now, and Don't ask again](docs/screenshots/install.png)
+
+**Not now** asks again next time, **Don't ask again** stops asking, and **Settings → General → TV app** installs the app at any time, or again after the server's address changes. If the TV refuses, the app says so, shows what the TV answered, and keeps working in the browser; see [Troubleshooting](#troubleshooting). Desktop browsers never see the offer. VIDAA's own developer tools are another route: see [`vidaa/README.md`](vidaa/README.md).
+
+The first time the app runs without a provider, it opens **Settings** so you can enter your Xtream server, username, and password.
 
 ## Screenshots
 
@@ -60,25 +92,6 @@ Configure language, provider connection, playback, EPG and data, and Home layout
 
 ![Settings screen with General, Provider and connection, Playback, EPG and data, and Home tabs](docs/screenshots/settings.png)
 
-## Quick start with Docker
-
-```bash
-git clone https://github.com/arthurgca/vidaa_iptvplayer.git
-cd vidaa_iptvplayer
-cp .env.example .env
-# Edit .env with your Xtream provider, or leave it blank and use Settings.
-docker compose up -d
-```
-
-Open `http://SERVER-IP:8080`. Check the container with:
-
-```bash
-curl http://SERVER-IP:8080/health
-# {"status":"ok","version":"1.2.2"}
-```
-
-Configuration, EPG cache, favorites, and history persist in the `vidaa-iptv-data` Docker volume (mounted as `/data`). The fixed volume name keeps the data across Portainer Git-stack repulls and ordinary redeployments. One shared profile is intentional.
-
 ## Configuration
 
 | Variable | Default | Description |
@@ -108,9 +121,7 @@ For a Portainer Git stack, define any desired variables in Portainer's stack env
 
 Set the provider origin only—do not include `player_api.php` or credentials in `XTREAM_BASE_URL`. The server uses fixed, non-open-proxy calls for live, VOD, series, details, episodes, and short EPG. Use **Settings → Test Connection** before saving.
 
-Providers vary, so normalization accepts common ID, image, episode, and metadata variations. Category-filtered requests, server pagination, and bounded UI pages prevent large catalogs from producing thousands of TV DOM nodes.
-
-Live TV, Movies, and Series show **Previous / Next** controls below the results, with the displayed range and total. Press Down from the last channel or poster row to reach them. Pages contain up to 20 live channels or 60 movies/series; changing category or search starts at page one. P UP/P DOWN moves five channels within the current Live TV page and stops at the first or last channel. Back from details or playback returns to the same filters, page, and focused item.
+Large catalogs are paged: press Down past the last row to reach **Previous / Next**. Back from details or playback returns to the same filters, page, and item.
 
 ### XMLTV setup
 
@@ -120,15 +131,11 @@ Set `XMLTV_URL` to the normal Xtream endpoint:
 http://provider.example:8080/xmltv.php?username=USER&password=PASSWORD
 ```
 
-or another XMLTV URL, plain or gzip-compressed (`.xml.gz`, detected from the content). The backend streams and parses it in small slices without stalling other requests, keeps programmes from 3 hours ago to 36 hours ahead, and saves the EPG under `/data`. Matching order is:
+or another XMLTV URL, plain or gzip-compressed (`.xml.gz`). Channels are matched by their EPG ID, then by exact name; channels without a safe match use the provider's own short EPG.
 
-1. Xtream `epg_channel_id` to XMLTV channel ID;
-2. exact normalized channel/display name;
-3. Xtream short EPG if no safe XMLTV match exists.
+## Using the app
 
-HD/FHD/4K suffixes are ignored for exact-name fallback, but ambiguous/fuzzy matches are rejected. XMLTV input is limited to 100 MB after decompression and is never parsed by the TV.
-
-## Remote controls
+### Remote controls
 
 | Remote | Desktop | Action |
 |---|---|---|
@@ -143,62 +150,59 @@ HD/FHD/4K suffixes are ignored for exact-name fallback, but ambiguous/fuzzy matc
 | Down (VOD) | Arrow Down | Open playback options |
 | — | M or Context Menu | Open/close playback options |
 
-The central adapter uses documented VIDAA values: arrows `37–40`, Enter `13`, Backspace `8`, rewind `412`, stop `413`, play `415`, fast-forward `417`, and channel up/down `427/428`. It also accepts key-name fallbacks and known Back variants because firmware runtimes differ. Raw key codes never appear in screens or player code.
-
-Focus is application-managed; browser spatial navigation is not used. Lists, grids, sidebars, cross-column neighbors, and the player browse bar are deterministic. Routes save the focused key, so Back restores the previous item. At Home, Back calls `window.close()`.
-
-In development, append `?debug=1` to show route, focus key, and last remote action. It is not enabled in production.
-
-### Playback and library controls
+### Playback and library
 
 Movie details offer **Resume** and **Start over** for unfinished movies. Episode rows resume their saved position, show **Watched** for completed episodes, and provide a separate start-over action when unfinished. Series details include a shortcut to continue the most recently watched episode or its successor. Recently Watched restarts completed items from the beginning.
 
 Episodes automatically continue in season/episode order. **Playback options** offers **Next episode** and an autoplay switch saved on that device. While playback information is visible, press OK to open the options panel; Back closes it. The panel also lists audio languages and captions/subtitles exposed by native playback or HLS. Embedded track selection depends on the stream and TV runtime; unavailable tracks are identified in the panel.
 
-Temporary playback failures and stalls trigger up to three automatic recovery attempts. VOD reloads retain the current position. Thirty seconds of uninterrupted playback restores the retry budget; unsupported native formats fail directly. Progress is saved on pause, completion, channel/episode changes, and player exit.
+Temporary playback failures and stalls are retried automatically, keeping the current position.
 
-Open **Live TV → TV Guide** for a three-hour schedule grid. Earlier/Later changes the time window, Now returns to the current hour, and channel page controls browse six channels at a time. Search applies within the category selected in Live TV. XMLTV retains roughly six hours of past and 48 hours of future data; providers without XMLTV use their available schedule or short EPG. Selecting any programme tunes that channel live. Programme descriptions appear below the grid.
+Open **Live TV → TV Guide** for a three-hour schedule grid. Earlier/Later changes the time window, Now returns to the current hour, and selecting any programme tunes that channel live.
 
 In **Favorites → Edit favorites**, move entries up/down or remove them. Recently Watched has a Remove action for each entry. Changes persist in the shared server profile.
 
-## Architecture
+### Customize Home
 
-```text
-VIDAA TV / browser
-  ├─ static Preact UI ────────┐
-  ├─ metadata requests ───────┼─> Express ─> Xtream player_api.php
-  └─ video / HLS <────────────┘       ├─────> XMLTV source (.xml or .xml.gz)
-                                      ├─────> /data JSON caches
-                                      └─────> IPTV media origin (pass-through)
-```
+Open **Settings → Home** (**Configurações → Início** in Portuguese). Toggle Continue Watching or Favorites, select Movie or Series Categories, and use OK to choose provider categories. **Display Order** offers explicit **Move Up / Move Down** controls. Save applies the layout when returning Home.
 
-- `src/navigation` — explicit focus manager and stack helpers
-- `src/platform` — browser/VIDAA key translation and the VIDAA launcher installer
-- `src/player` — native video first, dynamically loaded HLS fallback
-- `src/screens` — remote-first screens and complete async states
-- `server/xtream` — fixed-endpoint client, TTL caching, normalization, streamed catalog indexes
-- `server/epg` — incremental XMLTV parser, conservative matcher, persistent cache
-- `server/play` — playback pass-through proxy and HLS manifest rewriting
-- `server/store.ts` — atomic JSON persistence for one shared profile
-- `vidaa` — hosted-app deployment metadata and device instructions
+The original Home remains the default. **Use original preview** restores the first 12 provider items for the current content type; turning it off with no categories selected hides that area. **Restore Home defaults**, followed by Save, resets this provider's Home customization.
 
-`/api/play/:kind/:id` is a pass-through proxy: the TV only ever talks to this server, so provider credentials and hosts never reach the browser. Bytes are forwarded as they arrive (no buffering, transcoding or caching), `Range` requests return `206`, and the provider connection is closed as soon as the TV disconnects (for example while zapping). HLS manifests are rewritten so every segment, key and init URI points to an opaque `/api/play/hls/<token>` route, resolved against the URL the provider finally redirected to.
+### Playback and codec limitations
 
-## VIDAA installation
+Playback first uses the TV's native `<video>` and hardware decoder. HLS uses native support when available; otherwise the fallback is loaded only when needed. MPEG-TS, HLS, and MP4 success still depends on the VIDAA model, firmware, container, codecs, audio, and provider headers. There is no FFmpeg fallback by design.
 
-The recommended deployment is a hosted UI at `http://SERVER-IP:8080`. This matches VIDAA's web-app model and avoids separate frontend versions.
+**Autoplay live** starts Live TV when the app opens. **Remember last channel** resumes the last watched channel; otherwise the first channel plays.
 
-**Install from the TV browser.** Open `http://SERVER-IP:8080` in the TV's browser (use the server's LAN address, not `localhost`: the TV keeps this address). On first use the app offers to add itself to the TV's app list: choose **Install**, then open **VIDAA IPTV** from the Apps menu from then on. On some models the new app appears only after the TV is switched off and on again. **Not now** asks again next time, **Don't ask again** stops asking, and **Settings → General → TV app** installs it at any time.
+Watch progress is saved every 15 seconds and whenever playback pauses, ends, or the app closes.
 
-This uses the private launcher bridges that VIDAA firmware exposes to pages in its browser (`HiUtils_createRequest` on VIDAA 9, `WebSDK_createFileRequest` on VIDAA 5–8, `Hisense.File` on older models), following a community VIDAA app store: the app adds an entry to the launcher's `Appinfo.json`, keeping the apps already listed there. VIDAA does not document these bridges, so some firmwares refuse the write (VIDAA U09.60, for example, requires an extra encrypted identifier that this app does not have); the app then says so and keeps working in the browser. Desktop browsers have none of these bridges and never see the offer. The installed entry opens `http://SERVER-IP:8080/?source=vidaa-app`, which is how the app knows it was started from the launcher. If the server's address changes, install again from Settings: the entry is updated, not duplicated.
+If one channel fails while others work, try **Settings → Live format → HLS** or **TS**. A codec/container mismatch must be corrected at the provider/source.
 
-When installation does not work, the screen shows what the TV answered at each step, and **Settings → General → Install diagnostics** repeats the check at any time. The TV also sends each report to the server: open `http://SERVER-IP:8080/api/install-log` on a computer (or see the container log) to read the latest ones. They include the TV's user agent, OS and firmware version, and the names of the apps in its launcher list.
+### Network and HTTPS
 
-The [VIDAA Web App Development guide](https://www.vidaa.com/wp-content/uploads/2020/12/WebApp_Development_Guide_for_VIDAA.pdf) describes URL-based debug deployment through `hisense://debug`, 1080 resolution, `keydown` navigation, and `window.close()` on Home Back. That debug page depends on model/firmware. The current [VIDAA developer documentation portal](https://tvmodules-vidaa-dev.vidaahub.com/devvdocs/login.html) requires access; store distribution and current-device packaging must use the manifest/signing tools supplied there. Do not reuse a Tizen manifest or guess a VIDAA one.
+Metadata and playback both go through this server, so Xtream servers without CORS headers work, and the TV only ever connects to the server. Playback is passed through as it arrives: no transcoding, buffering, or caching. Because the TV never fetches provider URLs itself, serving the UI over HTTPS (behind a reverse proxy, for example) also works with HTTP-only providers. Keep the reverse proxy from adding its own Content-Security-Policy, or the TV cannot reach its own install services.
 
-Other installation routes and a URL metadata template are in [`vidaa/README.md`](vidaa/README.md). Use a fixed DHCP lease and confirm the TV can open `/health` before installation.
+Request bodies are limited, upstream calls time out, URL schemes are validated, provider actions are allow-listed, and passwords are omitted from logs and API responses. Because there is intentionally no authentication, expose this only to a trusted LAN/VPN—not the public internet.
 
-## Development
+## Troubleshooting
+
+**Blank/unreachable app** — Open `/health` from another LAN device, check port 8080/firewall, avoid client-isolated Wi-Fi, and use the server LAN IP rather than `localhost` on the TV.
+
+**Provider test fails** — Include a custom port if needed but omit `player_api.php`; check credentials/account expiry; inspect `docker compose logs iptv` (passwords are not logged).
+
+**Channels load but video fails** — Try HLS/TS, another channel, provider TV access, and mixed-content settings. Codec errors cannot be repaired without transcoding.
+
+**EPG is empty** — Refresh IPTV data, verify XMLTV from the Docker host, and compare Xtream `epg_channel_id` with XMLTV IDs. Name fallback is intentionally conservative.
+
+**Remote Back exits too early** — Firmware may emit a different value. Use `?debug=1` during development and update only `src/platform/remote.ts` after device confirmation.
+
+**UI looks soft or incorrectly scaled** — Install the debug app at 1080 resolution; a 720 app surface will be enlarged by the TV even on a 4K panel. Append `?debug=1` to the app URL to see the viewport size and device-pixel ratio reported by the TV. The UI includes fixed fallbacks for older VIDAA browsers that do not support CSS `clamp()`.
+
+**The app does not install on the TV** — Read `http://SERVER-IP:8080/api/install-log` on a computer: it shows the TV's OS version, which install bridges exist, and each answer. A `NetworkError` on `http://localhost:9009` means the page was not allowed to reach the TV's own services; the server's Content-Security-Policy permits `localhost`, so check for a reverse proxy that adds a stricter policy. If the offer never appears, use **Settings → General → Install diagnostics**, which also shows whether an old entry still makes the app look installed (then choose **Install again**). An installed app that spins and fails with error 118 (connection timed out), usually with a blank icon, points to a server address the TV cannot reach, such as an old IP: open the app from the right address in the TV browser, install again, then switch the TV fully off and on so the launcher reloads its list. `hisense://debug` and VIDAA's developer tooling remain alternatives; see [`vidaa/README.md`](vidaa/README.md).
+
+## For developers
+
+### Development
 
 Requires Node.js 20+.
 
@@ -226,27 +230,38 @@ npm run bench:scale   # 15k channels, 50k movies, gzip XMLTV with 192k programme
 npm run test:browser  # UI regressions in a local Chrome or Edge (BROWSER_PATH to choose one)
 ```
 
-## Versioning
+### Architecture
 
-`package.json` is the single source of truth. The version reaches the running system three ways:
-
-- the server reads it at startup and reports it on `GET /health` and `GET /api/status`
-- the Vite build injects it into the bundle, so the web app knows which build it is
-- Settings shows it at the bottom of the screen
-
-Because a TV can keep serving a cached bundle after a redeploy, Settings compares the bundle's
-version against the server's and calls out a mismatch, which is the signal to reload the TV.
-
-To cut a release, add the section to `CHANGELOG.md` first, then:
-
-```bash
-npm version patch   # or minor / major - commits and tags
-git push --follow-tags
+```text
+VIDAA TV / browser
+  ├─ static Preact UI ────────┐
+  ├─ metadata requests ───────┼─> Express ─> Xtream player_api.php
+  └─ video / HLS <────────────┘       ├─────> XMLTV source (.xml or .xml.gz)
+                                      ├─────> /data JSON caches
+                                      └─────> IPTV media origin (pass-through)
 ```
 
-Rebuild the image afterwards so the deployed server reports the new version.
+- `src/navigation` — explicit focus manager and stack helpers
+- `src/platform` — browser/VIDAA key translation and the VIDAA launcher installer
+- `src/player` — native video first, dynamically loaded HLS fallback
+- `src/screens` — remote-first screens and complete async states
+- `server/xtream` — fixed-endpoint client, TTL caching, normalization, streamed catalog indexes
+- `server/epg` — incremental XMLTV parser, conservative matcher, persistent cache
+- `server/play` — playback pass-through proxy and HLS manifest rewriting
+- `server/store.ts` — atomic JSON persistence for one shared profile
+- `vidaa` — hosted-app deployment metadata and device instructions
 
-## API overview
+`/api/play/:kind/:id` is a pass-through proxy: the TV only ever talks to this server, so provider credentials and hosts never reach the browser. Bytes are forwarded as they arrive (no buffering, transcoding or caching), `Range` requests return `206`, and the provider connection is closed as soon as the TV disconnects (for example while zapping). HLS manifests are rewritten so every segment, key and init URI points to an opaque `/api/play/hls/<token>` route, resolved against the URL the provider finally redirected to.
+
+### Remote key handling
+
+The central adapter uses documented VIDAA values: arrows `37–40`, Enter `13`, Backspace `8`, rewind `412`, stop `413`, play `415`, fast-forward `417`, and channel up/down `427/428`. It also accepts key-name fallbacks and known Back variants because firmware runtimes differ. Raw key codes never appear in screens or player code.
+
+Focus is application-managed; browser spatial navigation is not used. Lists, grids, sidebars, cross-column neighbors, and the player browse bar are deterministic. Routes save the focused key, so Back restores the previous item. At Home, Back calls `window.close()`.
+
+In development, append `?debug=1` to show route, focus key, and last remote action. It is not enabled in production.
+
+### API overview
 
 - `GET /health`, `/api/status`, `/api/config`
 - `PUT /api/config`, `POST /api/config/test`, `POST /api/refresh`
@@ -259,43 +274,3 @@ Rebuild the image afterwards so the deployed server reports the new version.
 - `GET/POST /api/install-log` (TV launcher install reports, as plain text), `POST /api/csp-report` (Content-Security-Policy violations, added to the same log)
 - `GET/PUT /api/favorites`, `DELETE /api/favorites/:type/:id`, `POST /api/favorites/move`
 - `GET/POST /api/history`, `DELETE /api/history/:type/:id`
-
-Request bodies are limited, upstream calls time out, URL schemes are validated, provider actions are allow-listed, and passwords are omitted from logs/API responses. Because there is intentionally no authentication, expose this only to a trusted LAN/VPN—not the public internet.
-
-## Playback and codec limitations
-
-Playback first uses the TV's native `<video>` and hardware decoder. HLS uses native support when available; otherwise the fallback is loaded only when needed. MPEG-TS, HLS, and MP4 success still depends on the VIDAA model, firmware, container, codecs, audio, and provider headers. There is no FFmpeg fallback by design.
-
-**Autoplay live** starts Live TV when a configured app launches. **Remember last channel** restores the most recently watched live channel for autoplay and when opening Live TV manually, including its catalog page. With remembering disabled, or if the saved channel is no longer available, the first available channel is selected. Back from startup playback returns to the channel list and then Home.
-
-Watch progress is checkpointed every 15 seconds during playback, and also when playback starts, pauses, completes, the player closes, or the app becomes hidden or exits. Exit requests use fetch keepalive, and older checkpoints cannot overwrite newer progress. An abrupt power loss resumes from the last successful checkpoint; unsaved progress since that checkpoint can still be lost.
-
-If one channel fails while others work, try **Settings → Live format → HLS** or **TS**. A codec/container mismatch must be corrected at the provider/source.
-
-## Customize Home
-
-Open **Settings → Home** (**Configurações → Início** in Portuguese). Toggle Continue Watching or Favorites, select Movie or Series Categories, and use OK to choose provider categories. **Display Order** offers explicit **Move Up / Move Down** controls. Save applies the layout when returning Home. Category lists use pages of 20 entries.
-
-The original Home remains the default. **Use original preview** restores the first 12 provider items for the current content type; turning it off with no categories selected hides that area. **Restore Home defaults**, followed by Save, resets only this provider's Home customization. Navigation shortcuts always remain available. Categories are saved by ID and provider; temporarily missing categories are retained and shown as unavailable in Settings.
-
-## CORS and HTTP/HTTPS
-
-Metadata uses the same-origin backend because Xtream servers often omit CORS headers. Media stays direct after a controlled redirect, so the provider must still permit playback from the TV.
-
-Many IPTV origins are HTTP-only. An HTTPS UI playing HTTP media can trigger mixed-content blocking. On a trusted LAN, use HTTP for both, or valid HTTPS for both. A reverse proxy cannot solve an HTTP media origin without becoming a restreaming proxy, which this project avoids.
-
-## Troubleshooting
-
-**Blank/unreachable app** — Open `/health` from another LAN device, check port 8080/firewall, avoid client-isolated Wi-Fi, and use the server LAN IP rather than `localhost` on the TV.
-
-**Provider test fails** — Include a custom port if needed but omit `player_api.php`; check credentials/account expiry; inspect `docker compose logs iptv` (passwords are not logged).
-
-**Channels load but video fails** — Try HLS/TS, another channel, provider TV access, and mixed-content settings. Codec errors cannot be repaired without transcoding.
-
-**EPG is empty** — Refresh IPTV data, verify XMLTV from the Docker host, and compare Xtream `epg_channel_id` with XMLTV IDs. Name fallback is intentionally conservative.
-
-**Remote Back exits too early** — Firmware may emit a different value. Use `?debug=1` during development and update only `src/platform/remote.ts` after device confirmation.
-
-**UI looks soft or incorrectly scaled** — Install the debug app at 1080 resolution; a 720 app surface will be enlarged by the TV even on a 4K panel. Append `?debug=1` to the app URL to see the viewport size and device-pixel ratio reported by the TV. The UI includes fixed fallbacks for older VIDAA browsers that do not support CSS `clamp()`.
-
-**The app does not install on the TV** — Read `http://SERVER-IP:8080/api/install-log` on a computer: it shows the TV's OS version, which install bridges exist, and each answer. A `NetworkError` on `http://localhost:9009` means the page was not allowed to reach the TV's own services; the server's Content-Security-Policy permits `localhost`, so check for a reverse proxy that adds a stricter policy. If the offer never appears, use **Settings → General → Install diagnostics**, which also shows whether an old entry still makes the app look installed (then choose **Install again**). An installed app that spins and fails with error 118 (connection timed out), usually with a blank icon, points to a server address the TV cannot reach, such as an old IP: open the app from the right address in the TV browser, install again, then switch the TV fully off and on so the launcher reloads its list. `hisense://debug` and VIDAA's developer tooling remain alternatives; see [`vidaa/README.md`](vidaa/README.md).
