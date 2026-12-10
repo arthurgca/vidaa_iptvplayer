@@ -167,6 +167,12 @@ const sameApp = (entry: Partial<AppInfoEntry>, url: string) => {
   } catch { return false; }
 };
 
+/** Whether an entry opens this server: only then does the launcher tile work. */
+const opensHere = (entry: Partial<AppInfoEntry>, url: string) => {
+  try { return new URL(String(entry.URL || entry.StartCommand || '')).origin === new URL(url).origin; } catch { return false; }
+};
+const entryUrl = (entry: Partial<AppInfoEntry>) => String(entry.URL || entry.StartCommand || '');
+
 export function appEntry(url = appUrl(), now = new Date()): AppInfoEntry {
   const icon = new URL(ICON_PATH, url).href;
   return {
@@ -187,7 +193,10 @@ function findInstalled(url: string, log: Log) {
     seen.add(where(storage));
     log(`${where(storage)}:`);
     const entry = readList(storage, log)?.AppInfo.find(item => sameApp(item, url));
-    if (entry) { log(`  → this app is listed here (${entry.AppName || entry.Id}, ${entry.URL || entry.StartCommand})`); found = true; }
+    if (!entry) continue;
+    // An entry saved from another server address (an old IP, a dev machine) gives a dead tile: offer to fix it.
+    if (opensHere(entry, url)) { log(`  → this app is listed here (${entry.AppName || entry.Id}, ${entryUrl(entry)})`); found = true; }
+    else log(`  → listed for ANOTHER address (${entryUrl(entry)}); not counted as installed, installing again points it to ${new URL(url).origin}`);
   }
   return found;
 }
@@ -243,7 +252,8 @@ export function installApp(url = appUrl()): InstallResult {
     attempts.push(`${describe(storage)}: ok`);
     add('  → accepted; reading back:');
     const saved = readList(storage, add);
-    add(`  → this app ${saved?.AppInfo.some(item => sameApp(item, url)) ? 'is' : 'is NOT'} in the list read back`);
+    const savedEntry = saved?.AppInfo.find(item => sameApp(item, url));
+    add(`  → read back: ${savedEntry ? `entry opens ${entryUrl(savedEntry)}${entryUrl(savedEntry) === url ? ' (as written)' : ' (NOT the address written)'}` : 'entry NOT in the list'}`);
     refreshLauncher(entry, add);
     add(`result: installed through ${describe(storage)}`);
     return { ok: true, location: describe(storage), attempts, log };

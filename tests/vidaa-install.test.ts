@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { APP_ID, appEntry, appUrl, dismissPrompt, installApp, installSupport, isInstalled, launchedFromLauncher, shouldOfferInstall } from '../src/platform/vidaaInstall';
+import { APP_ID, appEntry, installReport, appUrl, dismissPrompt, installApp, installSupport, isInstalled, launchedFromLauncher, shouldOfferInstall } from '../src/platform/vidaaInstall';
 
 const globals = ['HiUtils_createRequest', 'WebSDK_createFileRequest', 'Hisense', 'opera_omi', 'omi_platform'] as const;
 const tv = window as unknown as Record<string, unknown>;
@@ -84,9 +84,10 @@ it('replaces an entry saved under an old server address instead of duplicating i
   const stale = { ...appEntry('http://10.0.0.5:8080/?source=vidaa-app'), Id: APP_ID };
   const fs = files({ 'launcher/Appinfo.json|1': JSON.stringify({ AppInfo: [stale, other] }) });
   tv.Hisense = { File: { read: (path: string, mode: number) => fs.read(path, mode), write: (path: string, data: string, mode: number) => fs.write(path, mode, data) } };
-  // The stale entry shares the Id, so the app already counts as installed…
-  expect(installSupport()).toBe('installed');
-  // …and reinstalling (from Settings, say) moves it to this server.
+  // The stale entry opens a server that is gone, so the app does not count as installed and the offer returns…
+  expect(installSupport()).toBe('available');
+  expect(installReport().log).toContain(`  → listed for ANOTHER address (http://10.0.0.5:8080/?source=vidaa-app); not counted as installed, installing again points it to ${location.origin}`);
+  // …and installing again moves the entry to this server.
   expect(installApp().ok).toBe(true);
   const apps = list(fs.store.get('launcher/Appinfo.json|1'));
   expect(apps.map(entry => entry.Id)).toEqual(['Other_debug', APP_ID]);

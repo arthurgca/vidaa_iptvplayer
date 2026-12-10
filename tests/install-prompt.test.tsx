@@ -48,7 +48,7 @@ it('offers installation before the app starts, installs, then continues into the
   await settle(60);
   expect(JSON.parse(stored!).AppInfo.map((entry: { Id: string }) => entry.Id)).toEqual([APP_ID]);
   expect(root.querySelector('.install-screen h1')?.textContent).toBe('VIDAA IPTV is installed');
-  expect(root.querySelector('.install-screen .install-log')?.textContent).toContain('this app is in the list read back');
+  expect(root.querySelector('.install-screen .install-log')?.textContent).toContain(`read back: entry opens ${location.origin}/?source=vidaa-app (as written)`);
   expect(focused()).toBe('install:continue');
   await press('Enter'); await settle();
   expect(root.querySelector('.install-screen')).toBeNull();
