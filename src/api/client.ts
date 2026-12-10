@@ -95,6 +95,8 @@ export const api = {
   },
   homeCatalog,
   testConfig: (value: Partial<AppConfig>) => request<{ ok: boolean; message: string }>('/api/config/test', { method: 'POST', body: JSON.stringify(value) }),
+  /** Best effort: a TV install report the server keeps for `GET /api/install-log`. */
+  installLog: (kind: 'check' | 'install', ok: boolean, lines: string[]) => request<void>('/api/install-log', { method: 'POST', body: JSON.stringify({ kind, ok, lines }) }).catch(() => undefined),
   refresh: () => catalogMutation(request<{ ok: boolean }>('/api/refresh', { method: 'POST' })),
   clearData: () => catalogMutation(request<AppConfig>('/api/data', { method: 'DELETE' })),
   clearAllData: () => catalogMutation(request<AppConfig>('/api/data/all', { method: 'DELETE' })),

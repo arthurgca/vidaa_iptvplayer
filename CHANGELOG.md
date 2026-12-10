@@ -12,6 +12,7 @@ so the tagged commit already carries its notes.
 
 ### Added
 
+- On first use in a VIDAA TV browser, the app offers to install itself in the TV's app list, so it opens from the Apps menu; **Settings → General → TV app** installs it later. Browsers without VIDAA's launcher bridges are unaffected. Each check and attempt shows a step-by-step log on screen and is kept on the server at `/api/install-log`.
 - XMLTV guides may be gzip-compressed (`.xml.gz`); the server detects them from their content.
 - Playback goes through a pass-through proxy: provider credentials and hosts stay on the server, seeking uses `Range`/`206`, HLS manifests are rewritten to opaque same-origin URIs, and the provider connection closes as soon as the TV leaves a stream.
 - In Auto live format, a channel that fails before it starts playing is retried once in the other format (MPEG-TS ↔ HLS).
@@ -29,7 +30,7 @@ so the tagged commit already carries its notes.
 ### Changed
 
 - Large provider catalogs and XMLTV files are streamed and indexed in time slices; the server keeps answering while they load, and memory stays bounded (see `npm run bench:scale`).
-- API responses and hashed assets are gzip-compressed; hashed assets are cached for a year as immutable. A Content-Security-Policy restricts the UI to this server.
+- API responses and hashed assets are gzip-compressed; hashed assets are cached for a year as immutable. A Content-Security-Policy restricts the UI to this server and the TV's own local services (VIDAA's bridges call `localhost`); violations are recorded in `/api/install-log`.
 - The startup bundle is smaller: language dictionaries, Settings, and the TV guide load on demand.
 - Layout no longer uses flexbox `gap` or `aspect-ratio`, which VIDAA's Chromium 69 ignores.
 - Long category pickers and episode lists keep a bounded number of focus targets mounted.

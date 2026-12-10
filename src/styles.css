@@ -307,6 +307,9 @@ div.poster { min-height: 8rem }
 .ordering .home-setting-item { grid-column: 1 / -1 }
 .ordering .home-setting-item.category { grid-column: auto }
 .home-setting-item.move .settings-value { height: 100%; justify-content: center; text-align: center }
+.settings-field > .secondary-button, .settings-install-actions { justify-self: start }
+.settings-install-actions > * + * { margin-left: 1rem }
+.settings-install-status { color: var(--text-dim); font-size: 1rem }
 .app-version { padding-top: 1rem; color: var(--text-faint); font-size: .85rem; font-variant-numeric: tabular-nums }
 
 /* ---- Player -------------------------------------------------------------- */
@@ -596,3 +599,21 @@ div.movie-poster.image-fallback { font-size: 3rem; color: #a9c1dc }
 .series-detail .episode-copy small { display: block; font-weight: 400; margin-top: .3rem }
 .series-detail .episode-copy .progress { margin-top: .4rem; height: .2rem }
 .series-empty { color: var(--text-dim); padding: 1rem 0; line-height: 1.5 }
+
+/* First-use install offer (VIDAA launcher). Margins, not flex gap: Chromium 69. */
+.install-screen { align-items: center; justify-content: center }
+.install-card { display: flex; align-items: flex-start; width: 62rem; max-width: 100%; padding: 2.6rem; background: var(--surface); border: .1rem solid var(--line-strong); border-radius: 1rem; box-shadow: 0 1rem 5rem #000 }
+.install-icon { flex: none; width: 8rem; height: 8rem; margin-right: 2.2rem; border-radius: 1.4rem }
+.install-copy { flex: 1; min-width: 0 }
+.install-copy h1 { font-size: 2rem; line-height: 1.2; margin-bottom: 1rem }
+.install-copy p { font-size: 1.1rem; line-height: 1.55; color: var(--text-dim) }
+.install-copy p.error { color: #ffb4b4 }
+.install-copy .install-note { margin-top: .8rem; font-size: .95rem; color: var(--text-faint) }
+.install-actions { display: flex; flex-wrap: wrap; margin: 1.8rem -1rem -1rem 0 }
+.install-actions > * { margin: 0 1rem 1rem 0 }
+.install-progress { margin-top: 1.8rem; height: 3.2rem }
+.install-screen.with-log .install-card { width: 72rem }
+.install-log { max-height: 17rem; margin-top: .8rem; padding: .8rem 1rem; overflow-y: auto; background: #0a0f16; border: .08rem solid var(--line); border-radius: var(--radius-sm); color: #cfe3f5; font: .72rem/1.45 "Consolas", "DejaVu Sans Mono", monospace; white-space: pre-wrap; word-break: break-all }
+.install-log-dialog { width: 76rem }
+.install-log-dialog .install-log { max-height: 30rem }
+.install-log-keys { margin-top: .8rem; font-size: .85rem }

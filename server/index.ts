@@ -1,4 +1,5 @@
 import { configUpdate } from './configValidation.js';
+import { addReport, cspViolation, parseReport, reportText } from './installLog.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +24,12 @@ await initStore();
 await initEpg();
 
 /** With the 4B proxy every playback byte comes from this origin, so media and connections stay on 'self'. */
-const CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:";
+// VIDAA's own JavaScript bridges run inside the page: on VIDAA 9, HiUtils_createRequest (launcher install, OS
+// version) is a synchronous XHR to the TV's local services at http://localhost:9009, and vowOS may open other local
+// ports. connect-src must allow loopback or the TV rejects them with a NetworkError. Violations are reported to the
+// install log, so a firmware needing something else shows up there.
+const CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data:; media-src 'self' blob:; "
+  + "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; report-uri /api/csp-report";
 
 const app = express();
 app.disable('x-powered-by');
@@ -187,6 +193,22 @@ app.delete('/api/history', asyncRoute(async (_req, res) => {
 app.delete('/api/history/:type/:id', asyncRoute(async (req, res) => {
   await library.forget(stringParam(req.params.type), stringParam(req.params.id));
   res.status(204).end();
+}));
+app.post('/api/install-log', asyncRoute(async (req, res) => {
+  const report = parseReport(req.body, String(req.headers['user-agent'] ?? ''));
+  if (!report) { res.status(400).json({ error: 'Invalid install report.' }); return; }
+  await addReport(report);
+  res.status(204).end();
+}));
+// Browsers post CSP violations with their own media types, so this route parses them itself.
+app.post('/api/csp-report', express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '16kb' }), asyncRoute(async (req, res) => {
+  const report = cspViolation(req.body, String(req.headers['user-agent'] ?? ''));
+  if (report) await addReport(report);
+  res.status(204).end();
+}));
+app.get('/api/install-log', asyncRoute(async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('text/plain; charset=utf-8').send(await reportText());
 }));
 app.post('/api/history', asyncRoute(async (req, res) => {
   const { historyVersion, ...item } = req.body as HistoryItem & { historyVersion?: number };

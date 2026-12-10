@@ -16,6 +16,7 @@ There are no application accounts, cloud services, transcoders, Redis, or extern
 - **Personal library** — save and reorder favorites, revisit recently watched items, and resume unfinished titles.
 - **Customizable Home** — choose movie and series categories, show favorites and Continue Watching, and reorder sections.
 - **TV remote navigation** — visible focus, predictable Back behavior, and playback controls, with English and Brazilian Portuguese interfaces.
+- **Installs on the TV** — opened in a VIDAA TV's browser, the app offers to add itself to the TV's app list, with an on-screen log when the TV refuses.
 
 [Quick start](#quick-start-with-docker) · [Configuration](#configuration) · [Remote controls](#remote-controls) · [VIDAA installation](#vidaa-installation) · [Development](#development) · [Troubleshooting](#troubleshooting)
 
@@ -172,7 +173,7 @@ VIDAA TV / browser
 ```
 
 - `src/navigation` — explicit focus manager and stack helpers
-- `src/platform` — browser/VIDAA key translation
+- `src/platform` — browser/VIDAA key translation and the VIDAA launcher installer
 - `src/player` — native video first, dynamically loaded HLS fallback
 - `src/screens` — remote-first screens and complete async states
 - `server/xtream` — fixed-endpoint client, TTL caching, normalization, streamed catalog indexes
@@ -187,9 +188,15 @@ VIDAA TV / browser
 
 The recommended deployment is a hosted UI at `http://SERVER-IP:8080`. This matches VIDAA's web-app model and avoids separate frontend versions.
 
+**Install from the TV browser.** Open `http://SERVER-IP:8080` in the TV's browser (use the server's LAN address, not `localhost`: the TV keeps this address). On first use the app offers to add itself to the TV's app list: choose **Install**, then open **VIDAA IPTV** from the Apps menu from then on. On some models the new app appears only after the TV is switched off and on again. **Not now** asks again next time, **Don't ask again** stops asking, and **Settings → General → TV app** installs it at any time.
+
+This uses the private launcher bridges that VIDAA firmware exposes to pages in its browser (`HiUtils_createRequest` on VIDAA 9, `WebSDK_createFileRequest` on VIDAA 5–8, `Hisense.File` on older models), following a community VIDAA app store: the app adds an entry to the launcher's `Appinfo.json`, keeping the apps already listed there. VIDAA does not document these bridges, so some firmwares refuse the write (VIDAA U09.60, for example, requires an extra encrypted identifier that this app does not have); the app then says so and keeps working in the browser. Desktop browsers have none of these bridges and never see the offer. The installed entry opens `http://SERVER-IP:8080/?source=vidaa-app`, which is how the app knows it was started from the launcher. If the server's address changes, install again from Settings: the entry is updated, not duplicated.
+
+When installation does not work, the screen shows what the TV answered at each step, and **Settings → General → Install diagnostics** repeats the check at any time. The TV also sends each report to the server: open `http://SERVER-IP:8080/api/install-log` on a computer (or see the container log) to read the latest ones. They include the TV's user agent, OS and firmware version, and the names of the apps in its launcher list.
+
 The [VIDAA Web App Development guide](https://www.vidaa.com/wp-content/uploads/2020/12/WebApp_Development_Guide_for_VIDAA.pdf) describes URL-based debug deployment through `hisense://debug`, 1080 resolution, `keydown` navigation, and `window.close()` on Home Back. That debug page depends on model/firmware. The current [VIDAA developer documentation portal](https://tvmodules-vidaa-dev.vidaahub.com/devvdocs/login.html) requires access; store distribution and current-device packaging must use the manifest/signing tools supplied there. Do not reuse a Tizen manifest or guess a VIDAA one.
 
-Detailed steps and a URL metadata template are in [`vidaa/README.md`](vidaa/README.md). Use a fixed DHCP lease and confirm the TV can open `/health` before installation.
+Other installation routes and a URL metadata template are in [`vidaa/README.md`](vidaa/README.md). Use a fixed DHCP lease and confirm the TV can open `/health` before installation.
 
 ## Development
 
@@ -249,6 +256,7 @@ Rebuild the image afterwards so the deployed server reports the new version.
 - `GET /api/epg/:channelId`, `/api/play/:kind/:id`, `/api/play/hls/:token`
 - `GET /api/live/selection` (current channel and catalog page selected by the playback preferences)
 - `GET /api/guide` (`start`, `offset`, `category_id`, `search`; six channels per page)
+- `GET/POST /api/install-log` (TV launcher install reports, as plain text), `POST /api/csp-report` (Content-Security-Policy violations, added to the same log)
 - `GET/PUT /api/favorites`, `DELETE /api/favorites/:type/:id`, `POST /api/favorites/move`
 - `GET/POST /api/history`, `DELETE /api/history/:type/:id`
 
@@ -290,4 +298,4 @@ Many IPTV origins are HTTP-only. An HTTPS UI playing HTTP media can trigger mixe
 
 **UI looks soft or incorrectly scaled** — Install the debug app at 1080 resolution; a 720 app surface will be enlarged by the TV even on a 4K panel. Append `?debug=1` to the app URL to see the viewport size and device-pixel ratio reported by the TV. The UI includes fixed fallbacks for older VIDAA browsers that do not support CSS `clamp()`.
 
-**VIDAA install option is missing** — `hisense://debug` is firmware-dependent. Use the TV browser while testing or obtain current tooling through VIDAA rather than using an unofficial manifest.
+**The app does not install on the TV** — Read `http://SERVER-IP:8080/api/install-log` on a computer: it shows the TV's OS version, which install bridges exist, and each answer. A `NetworkError` on `http://localhost:9009` means the page was not allowed to reach the TV's own services; the server's Content-Security-Policy permits `localhost`, so check for a reverse proxy that adds a stricter policy. If the offer never appears, use **Settings → General → Install diagnostics**, which also shows whether an old entry still makes the app look installed (then choose **Install again**). `hisense://debug` and VIDAA's developer tooling remain alternatives; see [`vidaa/README.md`](vidaa/README.md).

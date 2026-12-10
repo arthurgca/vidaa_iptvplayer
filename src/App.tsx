@@ -14,6 +14,7 @@ import { Home } from './screens/Home';
 import { Favorites, Recent } from './screens/Library';
 import { LiveTV } from './screens/LiveTV';
 import { MediaCatalog } from './screens/MediaCatalog';
+import { mayOfferInstall } from './platform/installBridge';
 import { lazyScreen } from './components/lazyScreen';
 import { resumePosition } from './player/history';
 import { captureBrowseScroll, type ScrollPosition } from './navigation/scroll';
@@ -41,8 +42,25 @@ export const preloadScreens = () => Promise.all([Settings.preload(), Guide.prelo
 export function App() {
   // The TV's own language carries the UI until the backend answers with a preference someone actually chose.
   const [language, setLanguage] = useState<Language>(detectLanguage);
+  const installGate = useInstallGate();
   useEffect(() => { document.documentElement.lang = language; }, [language]);
-  return <I18nProvider language={language}><FocusProvider><AppRouter language={language} setLanguage={setLanguage} /></FocusProvider></I18nProvider>;
+  return <I18nProvider language={language}><FocusProvider>{installGate ?? <AppRouter language={language} setLanguage={setLanguage} />}</FocusProvider></I18nProvider>;
+}
+
+type InstallScreen = preact.ComponentType<{ done: () => void }>;
+/**
+ * On a VIDAA TV browser that can add apps to the launcher, offers that before anything starts (autoplay included).
+ * The installer loads only there; anywhere else, or if it cannot load, the app starts straight away.
+ */
+function useInstallGate() {
+  const [gate, setGate] = useState<InstallScreen | 'loading' | undefined>(() => mayOfferInstall() ? 'loading' : undefined);
+  useEffect(() => {
+    if (gate !== 'loading') return;
+    import('./screens/InstallPrompt').then(module => setGate(() => module.shouldOfferInstall() ? module.InstallPrompt : undefined), () => setGate(undefined));
+  }, []);
+  if (gate === 'loading') return <Spinner />;
+  const Screen = gate;
+  return Screen ? <Screen done={() => setGate(undefined)} /> : undefined;
 }
 
 interface RouterProps { language: Language; setLanguage: (language: Language) => void }

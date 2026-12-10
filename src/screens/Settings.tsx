@@ -5,6 +5,8 @@ import { useTranslate } from '../i18n/I18nContext';
 import { LANGUAGES, type Language, type TranslationKey } from '../i18n';
 import { Focusable, useSectionNavigation, useFocusManager, useFocusProxy } from '../navigation/FocusContext';
 import type { RemoteAction } from '../platform/remote';
+import { installApp, installReport, installSupport } from '../platform/vidaaInstall';
+import { InstallLog, scrollInstallLog } from '../components/InstallLog';
 import type { AppConfig } from '../types';
 import { APP_VERSION } from '../version';
 import { HomeSettings } from './HomeSettings';
@@ -14,7 +16,7 @@ type Section = typeof sections[number];
 type Field = 'language' | 'xtreamBaseUrl' | 'xtreamUsername' | 'xtreamPassword' | 'xmltvUrl' | 'preferredLiveFormat' | 'autoplayLive' | 'rememberLastChannel' | 'epgRefreshHours';
 const fields: Field[] = ['language', 'xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'xmltvUrl', 'preferredLiveFormat', 'autoplayLive', 'rememberLastChannel', 'epgRefreshHours'];
 const controlKeys: Record<Section, string[]> = {
-  general: ['language'], provider: ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'test'],
+  general: ['language', 'install', 'install-log'], provider: ['xtreamBaseUrl', 'xtreamUsername', 'xtreamPassword', 'test'],
   playback: ['preferredLiveFormat', 'autoplayLive', 'rememberLastChannel'], data: ['xmltvUrl', 'epgRefreshHours', 'refresh', 'clear-content', 'clear-all'], home: ['home:continueWatching', 'home:restore']
 };
 const key = (value: string) => `settings:${value}`;
@@ -75,6 +77,9 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
   const [busy, setBusy] = useState(''); const busyRef = useRef(false);
   const [dialog, setDialog] = useState<Dialog>();
   const [serverVersion, setServerVersion] = useState(APP_VERSION);
+  const [install, setInstall] = useState(installSupport);
+  const [installLog, setInstallLog] = useState<{ title: string; lines: string[] }>();
+  const logScroller = useRef<HTMLPreElement>(null);
   const pane = useRef<HTMLDivElement>(null); const scrolls = useRef<Partial<Record<Section, number>>>({});
   const lastControl = useRef<Partial<Record<Section, string>>>({});
   const action = useRef<(action: RemoteAction) => boolean>(() => false);
@@ -116,10 +121,15 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
     if (!dirty) { (leave ?? saved)(); return; }
     setDialog({ title: t('settings.ui.leaveTitle'), help: t('settings.ui.leaveHelp'), choices: [{ value: 'cancel', label: t('settings.ui.cancel') }, { value: 'discard', label: t('settings.ui.discard') }], choose: value => { setDialog(undefined); if (value === 'discard') (leave ?? saved)(); } });
   };
-  const controls = controlKeys[section].filter(value => !firstRun || !['refresh', 'clear-content', 'clear-all'].includes(value));
+  const controls = controlKeys[section].filter(value => (!firstRun || !['refresh', 'clear-content', 'clear-all'].includes(value)) && (value !== 'install' || install === 'available' || install === 'installed'));
   const sequence = [...controls, 'save', 'exit'].map(key);
   const sectionNavigation = useSectionNavigation([key(`tab:${section}`), ...sections.filter(value => value !== section).map(value => key(`tab:${value}`))], section);
   action.current = remote => {
+    if (installLog) {
+      if (remote === 'BACK' || remote === 'SELECT') setInstallLog(undefined);
+      else scrollInstallLog(logScroller.current, remote);
+      return true;
+    }
     if (dialog) {
       if (remote === 'BACK') setDialog(undefined);
       else if (remote === 'SELECT') focus.select();
@@ -149,6 +159,9 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
     }
     if (index >= 0) {
       if (index < controls.length) lastControl.current[section] = focus.focused;
+      // The TV app buttons sit side by side.
+      if (remote === 'NAV_RIGHT' && focus.focused === key('install')) { focus.focus(key('install-log')); return true; }
+      if (remote === 'NAV_LEFT' && focus.focused === key('install-log') && controls.includes('install')) { focus.focus(key('install')); return true; }
       if (focus.focused === key('save') || focus.focused === key('exit')) {
         if (remote === 'NAV_UP') focus.focus(key(controls[controls.length - 1]!));
         if (remote === 'NAV_LEFT') focus.focus(key('save'));
@@ -214,6 +227,19 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
         }, t('settings.ui.operationError'));
       } });
   };
+  const installNow = () => void run('install', async () => {
+    let result: ReturnType<typeof installApp>;
+    try { result = installApp(); } catch (error) { result = { ok: false, attempts: [], log: [`unexpected error: ${String(error)}`] }; }
+    void api.installLog('install', result.ok, result.log);
+    setInstallLog({ title: t(result.ok ? 'settings.install.ok' : 'settings.install.failed'), lines: result.log });
+    if (!result.ok) throw new Error('install');
+    setInstall('installed'); setMessage(t('settings.install.ok'));
+  }, t('settings.install.failed'));
+  const diagnose = () => {
+    const report = installReport();
+    void api.installLog('check', report.support !== 'unsupported', report.log);
+    setInstallLog({ title: t('settings.install.diagnostics'), lines: report.log });
+  };
   const input = (name: Field, label: string, help?: string) => <RemoteInput key={name} name={name} label={label} value={String(config[name])} locked={managed(name)} busy={Boolean(busy)} password={name === 'xtreamPassword'} help={help} error={invalid[name]} change={value => change(name, value)} />;
   const select = (name: Field, label: string, options: Choice[], help?: string) => {
     const selected = String(config[name]);
@@ -239,7 +265,7 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
           if (busyRef.current) return;
           setConfig(previous => previous ? { ...previous, homePreferences: value } : previous); setMessage(''); setError('');
         }} />}
-        {section === 'general' && <>{select('language', t('settings.language'), LANGUAGES.map(option => ({ ...option })))}<p className="app-version">{serverVersion === APP_VERSION ? t('settings.version', { version: APP_VERSION }) : t('settings.versionMismatch', { app: APP_VERSION, server: serverVersion })}</p></>}
+        {section === 'general' && <>{select('language', t('settings.language'), LANGUAGES.map(option => ({ ...option })))}<div className="settings-field"><span className="settings-label">{t('settings.install')}<small>{t(install === 'unsupported' ? 'settings.install.unsupported' : install === 'available' ? 'settings.install.help' : install === 'launched' ? 'settings.install.launched' : 'settings.install.installed')}</small></span><div className="settings-install-actions">{controls.includes('install') && button('install', t(install === 'installed' ? 'settings.install.again' : 'settings.install.action'), installNow)}{button('install-log', t('settings.install.diagnostics'), diagnose)}</div></div><p className="app-version">{serverVersion === APP_VERSION ? t('settings.version', { version: APP_VERSION }) : t('settings.versionMismatch', { app: APP_VERSION, server: serverVersion })}</p></>}
         {section === 'provider' && <>{input('xtreamBaseUrl', t('settings.server'))}{input('xtreamUsername', t('settings.username'))}{input('xtreamPassword', t('settings.password'), config.passwordConfigured ? t('settings.ui.passwordHelp') : undefined)}<div className="settings-inline-action">{button('test', t('settings.test'), test)}</div></>}
         {section === 'playback' && <>{select('preferredLiveFormat', t('settings.liveFormat'), [{ value: 'auto', label: t('settings.liveFormat.auto') }, { value: 'hls', label: 'HLS' }, { value: 'ts', label: 'MPEG-TS' }])}{toggle('autoplayLive', t('settings.autoplayLive'))}{toggle('rememberLastChannel', t('settings.rememberChannel'))}</>}
         {section === 'data' && <>{input('xmltvUrl', t('settings.xmltv') + ' · ' + t('settings.optional'))}{select('epgRefreshHours', t('settings.epgRefresh'), [3, 6, 12].map(hours => ({ value: String(hours), label: t('settings.epgRefresh.hours', { count: hours }) })), t('settings.ui.epgHelp'))}{!firstRun && <div className="settings-maintenance"><p>{t('settings.ui.refreshHelp')}</p>{button('refresh', t('settings.refresh'), () => maintenance('refresh'))}<p>{t('settings.ui.clearHelp')}</p>{button('clear-content', t('settings.ui.clearContent'), () => maintenance('content'), true)}{button('clear-all', t('settings.ui.clearAll'), () => maintenance('all'), true)}</div>}</>}
@@ -250,5 +276,9 @@ export function Settings({ firstRun = false, language, setLanguage, saved, clear
       </footer>
     </form>
     {dialog && <SettingsDialog dialog={dialog} close={() => setDialog(undefined)} />}
+    {installLog && <div className="settings-modal"><div className="settings-dialog install-log-dialog" role="dialog" aria-modal="true" aria-labelledby="install-log-title">
+      <h2 id="install-log-title">{installLog.title}</h2><p>{t('install.logHelp', { url: `${location.origin}/api/install-log` })}</p>
+      <InstallLog lines={installLog.lines} scroller={logScroller} /><p className="install-log-keys">{t('settings.install.logKeys')}</p>
+    </div></div>}
   </main>;
 }

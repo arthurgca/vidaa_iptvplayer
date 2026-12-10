@@ -94,7 +94,8 @@ describe('/api/play proxy', () => {
     expect(response.headers.get('content-encoding')).toBeNull(); // playback is never compressed
     expect(response.headers.get('cache-control')).toBe('no-store');
     const text = await response.text();
-    const everything = text + JSON.stringify([...response.headers]);
+    // The CSP is a fixed header that names loopback for the TV's own bridges; every other header and the body are scanned.
+    const everything = text + JSON.stringify([...response.headers].filter(([name]) => name !== 'content-security-policy'));
     for (const secret of [USER, PASSWORD, providerUrl, '127.0.0.1', 'sig=abc']) expect(everything).not.toContain(secret);
     const uris = [...text.matchAll(/URI="([^"]+)"/g)].map(match => match[1]!).concat(text.split('\n').filter(line => line && !line.startsWith('#')));
     expect(uris).toHaveLength(5);
@@ -147,6 +148,8 @@ describe('delivery headers', () => {
     expect(shell.headers.get('cache-control')).toBe('no-store');
     expect(shell.headers.get('content-security-policy')).toContain("default-src 'self'");
     expect(shell.headers.get('content-security-policy')).toContain("media-src 'self' blob:");
+    // VIDAA 9's HiUtils bridge (launcher install) is a synchronous XHR to the TV's own services on localhost:9009.
+    expect(shell.headers.get('content-security-policy')).toContain("connect-src 'self' http://localhost:* http://127.0.0.1:*");
     const route = await fetch(`${base}/live`);
     expect(route.status).toBe(200); expect(route.headers.get('cache-control')).toBe('no-store');
   });
